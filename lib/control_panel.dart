@@ -41,7 +41,7 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
 
     if (!mounted) return;
     Navigator.push(context, MaterialPageRoute(builder: (_) => BgScaffold(
-      appBar: AppBar(backgroundColor: Colors.transparent, title: Text('${widget.item.name} - ${liveMode ? "CanlÄ± Konum (GPS)" : "AnlÄ±k Konum"}')),
+      appBar: AppBar(backgroundColor: Colors.transparent, title: Text('${widget.item.name} - ${liveMode ? "Canlı Konum (GPS)" : "Anlık Konum"}')),
       child: Column(children: [
         Padding(padding: const EdgeInsets.all(10), child: glassCard(child: Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
           Text('Enlem: ${lat.toStringAsFixed(5)}'), Text('Boylam: ${lng.toStringAsFixed(5)}'), Text('ðŸ”‹ %${widget.item.battery}'),
@@ -64,7 +64,7 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
       final res = await http.get(Uri.parse('https://autobahn.de')).timeout(const Duration(seconds: 5));
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
-        if (data['roads'] is List) roads = (data['roads'] as List).take(12).map((e) => 'Otoyol / Åžehir KamerasÄ±: $e').toList();
+        if (data['roads'] is List) roads = (data['roads'] as List).take(12).map((e) => 'Otoyol / Şehir Kamerası: $e').toList();
       }
     } catch (_) {}
     if (!mounted) return;
@@ -72,11 +72,11 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
     showModalBottomSheet(context: context, backgroundColor: const Color(0xFF0E2923), builder: (_) => ListView.builder(
       padding: const EdgeInsets.all(16), itemCount: roads.length + 1,
       itemBuilder: (_, i) {
-        if (i == 0) return Text('${widget.item.name} Ã‡evresindeki Yasal Kameralar (500m - 3km)', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF4ADE80)));
+        if (i == 0) return Text('${widget.item.name} Çevresindeki Yasal Kameralar (500m - 3km)', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF4ADE80)));
         return ListTile(
           leading: const Icon(Icons.videocam, color: Color(0xFF2AA8A8)), title: Text(roads[i - 1]),
-          subtitle: const Text('Kamuya AÃ§Ä±k Trafik & Åžehir KamerasÄ±'),
-          trailing: ElevatedButton(onPressed: () { Navigator.pop(context); _showStreamViewer('${roads[i - 1]} (CanlÄ±)'); }, child: const Text('BaÄŸlan')),
+          subtitle: const Text('Kamuya Açık Trafik & Şehir Kamerası'),
+          trailing: ElevatedButton(onPressed: () { Navigator.pop(context); _showStreamViewer('${roads[i - 1]} (Canlı)'); }, child: const Text('Bağlan')),
         );
       },
     ));
@@ -109,15 +109,15 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
       builder: (ctx, setModal) => Padding(
         padding: EdgeInsets.only(left: 16, right: 16, top: 16, bottom: MediaQuery.of(ctx).viewInsets.bottom + 16),
         child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('âš™ï¸ ${widget.item.name} - Ã–zel Ayarlar', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          Text('âš™ï¸ ${widget.item.name} - Özel Ayarlar', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           const SizedBox(height: 10),
-          TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: '1. Ã–ÄŸe AdÄ±')),
+          TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: '1. Öğe Adı')),
           TextField(controller: connCtrl, decoration: const InputDecoration(labelText: '2. Telefon No veya RTSP Kamera Linki')),
-          TextField(controller: infoCtrl, maxLines: 2, decoration: const InputDecoration(labelText: '3. Kimlik / SaÄŸlÄ±k / Plaka / KomÅŸu Bilgileri')),
+          TextField(controller: infoCtrl, maxLines: 2, decoration: const InputDecoration(labelText: '3. Kimlik / Sağlık / Plaka / Komşu Bilgileri')),
           const SizedBox(height: 10),
-          Text('4. HÄ±z / Hareket UyarÄ± EÅŸiÄŸi: ${speed.toInt()} km/s'),
+          Text('4. Hız / Hareket Uyarı Eşiği: ${speed.toInt()} km/s'),
           Slider(value: speed, min: 30, max: 200, divisions: 17, onChanged: (v) => setModal(() => speed = v)),
-          SwitchListTile(title: const Text('Ä°zin / Otomatik NÃ¶bet Modu'), value: widget.item.guardMode, onChanged: (v) => setModal(() => widget.item.guardMode = v)),
+          SwitchListTile(title: const Text('İzin / Otomatik Nöbet Modu'), value: widget.item.guardMode, onChanged: (v) => setModal(() => widget.item.guardMode = v)),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2AA8A8), foregroundColor: Colors.black),
             onPressed: () async {
@@ -125,7 +125,7 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
               await widget.onSave();
               if (ctx.mounted) Navigator.pop(ctx);
             },
-            child: const Text('AyarlarÄ± Kaydet', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: const Text('Ayarları Kaydet', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ])),
       ),
@@ -141,28 +141,28 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
     switch (idx) {
       case 0: await _openLiveMap(false); break;
       case 1: await _openLiveMap(true); break;
-      case 2: _showInfo('Rota GeÃ§miÅŸi', 'Son 24 saat:\nâ€¢ 08:15 Ã‡Ä±kÄ±ÅŸ\nâ€¢ 08:40 ${widget.item.subtitle}\nâ€¢ Ort. HÄ±z: 42 km/s'); break;
-      case 3: _showInfo('GÃ¼venli BÃ¶lgeler (Geofencing)', 'âœ… Ev BÃ¶lgesi (150m) - Bildirim AÃ§Ä±k\nâœ… Okul / Ä°ÅŸ (200m) - Bildirim AÃ§Ä±k'); break;
+      case 2: _showInfo('Rota Geçmişi', 'Son 24 saat:\n• 08:15 Çıkış\n• 08:40 ${widget.item.subtitle}\n• Ort. Hız: 42 km/s'); break;
+      case 3: _showInfo('Güvenli Bölgeler (Geofencing)', 'âœ… Ev Bölgesi (150m) - Bildirim Açık\nâœ… Okul / İş (200m) - Bildirim Açık'); break;
       case 4: await launchUrl(Uri.parse('https://google.com{widget.item.lat},${widget.item.lng}'), mode: LaunchMode.externalApplication); break;
-      case 5: _showStreamViewer('${widget.item.name} - CanlÄ± Kamera'); break;
+      case 5: _showStreamViewer('${widget.item.name} - Canlı Kamera'); break;
       case 6: await _fetchLegalCameras(); break;
-      case 7: _showStreamViewer('${widget.item.name} - Ã‡oklu Kamera (Grid)'); break;
-      case 8: _showInfo('Ã‡ift YÃ¶nlÃ¼ KonuÅŸma', '${widget.item.name} mikrofon/hoparlÃ¶r hattÄ± aktif.'); break;
-      case 9: setState(() => widget.item.guardMode = !widget.item.guardMode); await widget.onSave(); if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ä°zin/NÃ¶bet Modu: ${widget.item.guardMode ? "AKTÄ°F" : "KAPALI"}'))); break;
-      case 10: _showInfo('Sesli Telsiz OdasÄ±', 'TÃ¼m aile grubu ortak telsiz kanalÄ±nda.'); break;
-      case 11: HapticFeedback.heavyImpact(); _showInfo('ðŸš¨ ACÄ°L SOS ALARMI', '${widget.item.name} cihazÄ±na sessiz modu delen siren ve 15 sn ortam kaydÄ± komutu gÃ¶nderildi!'); break;
+      case 7: _showStreamViewer('${widget.item.name} - Çoklu Kamera (Grid)'); break;
+      case 8: _showInfo('Çift Yönlü Konuşma', '${widget.item.name} mikrofon/hoparlör hattı aktif.'); break;
+      case 9: setState(() => widget.item.guardMode = !widget.item.guardMode); await widget.onSave(); if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('İzin/Nöbet Modu: ${widget.item.guardMode ? "AKTİF" : "KAPALI"}'))); break;
+      case 10: _showInfo('Sesli Telsiz Odası', 'Tüm aile grubu ortak telsiz kanalında.'); break;
+      case 11: HapticFeedback.heavyImpact(); _showInfo('ðŸš¨ ACİL SOS ALARMI', '${widget.item.name} cihazına sessiz modu delen siren ve 15 sn ortam kaydı komutu gönderildi!'); break;
       case 12: await _generatePolicePdf(); break;
-      case 13: _showInfo('Kimlik, SaÄŸlÄ±k & Kart', '${widget.item.name}\n\n${widget.item.extraInfo.isEmpty ? "Ayarlar (âš™ï¸) kÄ±smÄ±ndan bilgi ekleyin." : widget.item.extraInfo}'); break;
+      case 13: _showInfo('Kimlik, Sağlık & Kart', '${widget.item.name}\n\n${widget.item.extraInfo.isEmpty ? "Ayarlar (âš™ï¸) kısmından bilgi ekleyin." : widget.item.extraInfo}'); break;
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final menus = [
-      (Icons.my_location, '1. AnlÄ±k Konum'), (Icons.gps_fixed, '2. CanlÄ± Konum'), (Icons.timeline, '3. Rota GeÃ§miÅŸi'),
-      (Icons.radar, '4. GÃ¼venli BÃ¶lgeler'), (Icons.directions, '5. Yol Tarifi / Git'), (Icons.videocam, '6. CanlÄ± Kamera'),
-      (Icons.traffic, '7. YakÄ±n Kameralar'), (Icons.grid_view, '8. Ã‡oklu Kamera'), (Icons.record_voice_over, '9. Ã‡ift YÃ¶nlÃ¼ KonuÅŸ'),
-      (Icons.flight_takeoff, '10. Ä°zin/NÃ¶bet Modu'), (Icons.settings_voice, '11. Telsiz OdasÄ±'), (Icons.warning_amber, '12. Acil SOS Alarm'),
+      (Icons.my_location, '1. Anlık Konum'), (Icons.gps_fixed, '2. Canlı Konum'), (Icons.timeline, '3. Rota Geçmişi'),
+      (Icons.radar, '4. Güvenli Bölgeler'), (Icons.directions, '5. Yol Tarifi / Git'), (Icons.videocam, '6. Canlı Kamera'),
+      (Icons.traffic, '7. Yakın Kameralar'), (Icons.grid_view, '8. Çoklu Kamera'), (Icons.record_voice_over, '9. Çift Yönlü Konuş'),
+      (Icons.flight_takeoff, '10. İzin/Nöbet Modu'), (Icons.settings_voice, '11. Telsiz Odası'), (Icons.warning_amber, '12. Acil SOS Alarm'),
       (Icons.picture_as_pdf, '13. Polis Raporu'), (Icons.badge, '14. Kimlik & Kart'),
     ];
     return BgScaffold(
@@ -170,13 +170,13 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
       child: Column(children: [
         Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6), child: GestureDetector(
           onLongPressStart: (_) async { HapticFeedback.mediumImpact(); setState(() => _isTalking = true); await WalkieService.startRecording(); },
-          onLongPressEnd: (_) { setState(() => _isTalking = false); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Sesli telsiz mesajÄ± ${widget.item.name} cihazÄ±na iletildi!'))); },
+          onLongPressEnd: (_) { setState(() => _isTalking = false); ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Sesli telsiz mesajı ${widget.item.name} cihazına iletildi!'))); },
           child: Container(
             width: double.infinity, padding: const EdgeInsets.symmetric(vertical: 16),
             decoration: BoxDecoration(color: _isTalking ? Colors.redAccent : const Color(0xFF2AA8A8), borderRadius: BorderRadius.circular(16)),
             child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               Icon(_isTalking ? Icons.graphic_eq : Icons.mic, color: Colors.black, size: 28), const SizedBox(width: 10),
-              Text(_isTalking ? 'KONUÅžULUYOR... (BÄ±rakÄ±nca GÃ¶nderir)' : 'ðŸŽ™ï¸ BAS-KONUÅž: SESLÄ° TELSÄ°Z', style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 15)),
+              Text(_isTalking ? 'KONUŞULUYOR... (Bırakınca Gönderir)' : 'ðŸŽ™ï¸ BAS-KONUŞ: SESLİ TELSİZ', style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 15)),
             ]),
           ),
         )),
