@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -36,19 +36,25 @@ class GlobalCameraRadarService {
     return 12742000 * asin(sqrt(a));
   }
 
-          static Future<List<DetectedCamera>> scanNearbyCameras(double lat, double lng, {int radiusMeters = 15000}) async {
+  static Future<(List<DetectedCamera>, String)> scanNearbyCameras(double lat, double lng, {int radiusMeters = 20000}) async {
     final List<DetectedCamera> results = [];
-    final q = '[out:json][timeout:10];(node["man_made"="surveillance"](around:$radiusMeters,$lat,$lng);node["highway"="speed_camera"](around:$radiusMeters,$lat,$lng););out body 100;';
-    final encoded = Uri.encodeComponent(q);
-    final urls = [
-      Uri.parse('https://overpass-api.' + 'de/api/interpreter?data=$encoded'),
-      Uri.parse('https://overpass.kumi.' + 'systems/api/interpreter?data=$encoded'),
-    ];
+    String debugNote = '';
+    final q = '[out:json][timeout:12];(node["man_made"="surveillance"](around:$radiusMeters,$lat,$lng);node["highway"="speed_camera"](around:$radiusMeters,$lat,$lng););out body 120;';
+    final ep1 = 'https://overpass-api.' + 'de/api/interpreter';
+    final ep2 = 'https://overpass.kumi.' + 'systems/api/interpreter';
 
-    for (final uri in urls) {
+    for (final ep in [ep1, ep2]) {
       if (results.isNotEmpty) break;
       try {
-        final res = await http.get(uri).timeout(const Duration(seconds: 10));
+        final res = await http.post(
+          Uri.parse(ep),
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'User-Agent': 'FamilyR-SafetyApp/3.6 (https://github.com)',
+          },
+          body: 'data=${Uri.encodeQueryComponent(q)}',
+        ).timeout(const Duration(seconds: 12));
+
         if (res.statusCode == 200) {
           final data = jsonDecode(utf8.decode(res.bodyBytes));
           final elements = (data['elements'] as List?) ?? [];
@@ -58,8 +64,8 @@ class GlobalCameraRadarService {
             if (cLat == null || cLng == null) continue;
             final tags = (el['tags'] as Map<String, dynamic>?) ?? {};
             final dist = _calcDistance(lat, lng, cLat, cLng);
-            final name = tags['name'] ?? tags['operator'] ?? (tags['highway'] == 'speed_camera' ? 'Trafik & HÄ±z KamerasÄ±' : 'Belediye / Ã‡evre GÃ¼venlik KamerasÄ±');
-            final camType = tags['surveillance:type'] ?? tags['surveillance'] ?? 'DÄ±ÅŸ Mekan KamerasÄ±';
+            final name = tags['name'] ?? tags['operator'] ?? (tags['highway'] == 'speed_camera' ? 'Trafik & Hız Kamerası' : 'Belediye / Çevre Güvenlik Kamerası');
+            final camType = tags['surveillance:type'] ?? tags['surveillance'] ?? 'Dış Mekan Kamerası';
             final url = tags['contact:webcam'] ?? tags['url'] ?? tags['website'];
 
             results.add(DetectedCamera(
@@ -72,12 +78,16 @@ class GlobalCameraRadarService {
               streamUrl: url?.toString(),
             ));
           }
+        } else {
+          debugNote = 'Sunucu Yanıtı: HTTP ${res.statusCode}';
         }
-      } catch (_) {}
+      } catch (e) {
+        debugNote = 'Bağlantı Uyarısı: $e';
+      }
     }
 
     results.sort((a, b) => a.distanceMeters.compareTo(b.distanceMeters));
-    return results;
+    return (results, debugNote);
   }
 }
 
@@ -93,6 +103,7 @@ class GlobalCameraRadarScreen extends StatefulWidget {
 class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
   bool _loading = true;
   List<DetectedCamera> _cameras = [];
+  String _statusMsg = '';
   late double _lat;
   late double _lng;
 
@@ -117,27 +128,30 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
       await widget.onSave();
     } catch (_) {}
 
-    final list = await GlobalCameraRadarService.scanNearbyCameras(_lat, _lng, radiusMeters: 15000);
+    final (list, note) = await GlobalCameraRadarService.scanNearbyCameras(_lat, _lng, radiusMeters: 20000);
     if (!mounted) return;
     setState(() {
       _cameras = list;
+      _statusMsg = note;
       _loading = false;
     });
   }
 
   @override
   Widget build(BuildContext context) {
+    final tileUrl = 'https://tile.openstreetmap.' + 'org/{z}/{x}/{y}.png';
     return BgScaffold(
       appBar: AppBar(
-        backgroundColor: Colors.transparent, foregroundColor: Colors.white,
-        title: Text('${widget.item.name} - KÃ¼resel Kamera RadarÄ±'),
+        backgroundColor: Colors.transparent,
+        foregroundColor: Colors.white,
+        title: Text('${widget.item.name} - Kamera Radarı'),
         actions: [IconButton(icon: const Icon(Icons.refresh), onPressed: _runScan)],
       ),
       child: _loading
           ? const Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
               CircularProgressIndicator(color: Color(0xFF2AA8A8)),
               SizedBox(height: 12),
-              Text('DÃ¼nya genelindeki aÃ§Ä±k harita ve trafik kameralarÄ± taranÄ±yor...'),
+              Text('Dünya genelindeki açık harita ve trafik kameraları taranıyor...'),
             ]))
           : Column(children: [
               SizedBox(
@@ -147,12 +161,12 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(16),
                     child: FlutterMap(
-                      options: MapOptions(initialCenter: LatLng(_lat, _lng), initialZoom: 12.0),
+                      options: MapOptions(initialCenter: LatLng(_lat, _lng), initialZoom: 11.5),
                       children: [
-                        TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.familyr.family_r'),
+                        TileLayer(urlTemplate: tileUrl, userAgentPackageName: 'com.familyr.family_r'),
                         MarkerLayer(markers: [
                           Marker(point: LatLng(_lat, _lng), width: 50, height: 50, child: const Icon(Icons.person_pin_circle, color: Colors.redAccent, size: 44)),
-                          ..._cameras.take(100).map((c) => Marker(
+                          ..._cameras.take(80).map((c) => Marker(
                             point: LatLng(c.lat, c.lng),
                             width: 36,
                             height: 36,
@@ -169,20 +183,26 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
                 child: glassCard(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                    Expanded(child: Text('15 km Ã‡evrede: ${_cameras.length} Kamera', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4ADE80)))),
+                    Expanded(child: Text('20 km Çevrede: ${_cameras.length} Kamera', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4ADE80)))),
                     Text('${_lat.toStringAsFixed(4)}, ${_lng.toStringAsFixed(4)}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
                   ]),
                 ),
               ),
               Expanded(
                 child: _cameras.isEmpty
-                    ? const Center(child: Text('Bu koordinatÄ±n 15 km Ã§evresinde kayÄ±tlÄ± aÃ§Ä±k kamera bulunamadÄ±.'))
+                    ? Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Center(child: Text(_statusMsg.isEmpty ? 'Bu koordinatın 20 km çevresinde kayıtlı açık kamera bulunamadı.' : _statusMsg, textAlign: TextAlign.center)),
+                      )
                     : ListView.builder(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         itemCount: _cameras.length,
                         itemBuilder: (_, i) {
                           final c = _cameras[i];
                           final hasLive = c.streamUrl != null && c.streamUrl!.startsWith('http');
+                          final distText = c.distanceMeters >= 1000
+                              ? '${(c.distanceMeters / 1000).toStringAsFixed(1)} km'
+                              : '${c.distanceMeters.toInt()} m';
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 8),
                             child: glassCard(
@@ -192,7 +212,7 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
                                 const SizedBox(width: 10),
                                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                   Text(c.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                                  Text('Mesafe: ${c.distanceMeters.toInt()} m â€¢ TÃ¼r: ${c.type}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                                  Text('Mesafe: $distText • Tür: ${c.type}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
                                   Text('GPS: ${c.lat.toStringAsFixed(5)}, ${c.lng.toStringAsFixed(5)}', style: const TextStyle(fontSize: 11, color: Colors.white54)),
                                 ])),
                                 ElevatedButton(
@@ -200,20 +220,21 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
                                   onPressed: () {
                                     Navigator.push(context, MaterialPageRoute(
                                       builder: (_) => LiveCameraPlayerScreen(
-                                        title: '${c.title} (${c.distanceMeters.toInt()}m)',
-                                        streamUrl: hasLive ? c.streamUrl! : '',
-                                      ),
-                                    ));
-                                  },
-                                  child: Text(hasLive ? 'CanlÄ± Ä°zle' : 'Konum/YayÄ±n'),
-                                ),
-                              ]),
-                            ),
-                          );
-                        },
-                      ),
-              ),
-            ]),
-    );
-  }
+
+title: '${c.title} ($distText)',
+streamUrl: hasLive ? c.streamUrl! : '',
+),
+));
+},
+child: Text(hasLive ? 'Canlı İzle' : 'Konum/Yayın'),
+),
+]),
+),
+);
+},
+),
+),
+]),
+);
+}
 }
