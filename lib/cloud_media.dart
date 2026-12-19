@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -335,11 +336,32 @@ class WalkieService {
   }
 }
 
-/// Live camera player (unchanged behavior)
+const String _testStreamUrl = 'https://mux.dev';
+
+String? _normalizeStreamUrl(String raw) {
+  final value = raw.trim();
+  if (value.isEmpty) return null;
+  final uri = Uri.tryParse(value);
+  if (uri == null || !uri.hasAuthority || uri.host.isEmpty) return null;
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme != 'http' && scheme != 'https' && scheme != 'rtsp') return null;
+  return value;
+}
+
+/// Live camera player. Invalid links (e.g. phone numbers) automatically fall
+/// back to the test live stream and can be edited from the screen.
 class LiveCameraPlayerScreen extends StatefulWidget {
   final String title;
   final String streamUrl;
-  const LiveCameraPlayerScreen({super.key, required this.title, required this.streamUrl});
+  final RegisteredItem? item;
+  final Future<void> Function()? onSave;
+  const LiveCameraPlayerScreen({
+    super.key,
+    required this.title,
+    required this.streamUrl,
+    this.item,
+    this.onSave,
+  });
 
   @override
   State<LiveCameraPlayerScreen> createState() => _LiveCameraPlayerScreenState();
@@ -348,20 +370,112 @@ class LiveCameraPlayerScreen extends StatefulWidget {
 class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
   late final Player _player;
   late final VideoController _controller;
+  late String _streamUrl;
+  bool _isTestStream = false;
+  bool _opening = true;
+  String? _error;
+  Timer? _loadingTimer;
+  StreamSubscription<String>? _errorSub;
+  StreamSubscription<bool>? _playingSub;
+
+  String _resolve(String raw) => _normalizeStreamUrl(raw) ?? _testStreamUrl;
 
   @override
   void initState() {
     super.initState();
     _player = Player();
     _controller = VideoController(_player);
-    final url = widget.streamUrl.startsWith('http') || widget.streamUrl.startsWith('rtsp')
-        ? widget.streamUrl
-        : 'https://mux.dev';
-    _player.open(Media(url));
+    _errorSub = _player.stream.error.listen((err) {
+      if (!mounted) return;
+      setState(() {
+        _error = err;
+        _opening = false;
+      });
+    });
+    _playingSub = _player.stream.playing.listen((playing) {
+      if (!mounted) return;
+      if (playing) {
+        setState(() {
+          _error = null;
+          _opening = false;
+        });
+      }
+    });
+    _isTestStream = _normalizeStreamUrl(widget.streamUrl) == null;
+    _streamUrl = _resolve(widget.streamUrl);
+    _openStream(_streamUrl, updateState: false);
+  }
+
+  void _openStream(String url, {bool updateState = true}) {
+    _loadingTimer?.cancel();
+    if (updateState) {
+      setState(() {
+        _opening = true;
+        _error = null;
+      });
+    } else {
+      _opening = true;
+      _error = null;
+    }
+    _player.open(Media(url), play: true);
+    _loadingTimer = Timer(const Duration(seconds: 12), () {
+      if (mounted && _opening) {
+        setState(() => _opening = false);
+      }
+    });
+  }
+
+  Future<void> _editLink() async {
+    final initial = (widget.item?.rtspOrPhone.isNotEmpty ?? false)
+        ? widget.item!.rtspOrPhone
+        : widget.streamUrl;
+    final ctrl = TextEditingController(text: initial);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF0E2923),
+        title: const Text('Kamera Linki Düzenle', style: TextStyle(color: Color(0xFF4ADE80))),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(
+            labelText: 'RTSP / HTTP / HTTPS Kamera Linki',
+            hintText: 'rtsp://admin:1234@192.168.1.50:554/stream1',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('İptal')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2AA8A8), foregroundColor: Colors.black),
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Kaydet'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (result == null || !mounted) return;
+    if (widget.item != null) {
+      widget.item!.rtspOrPhone = result;
+      try {
+        await widget.onSave?.call();
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    final resolved = _resolve(result);
+    setState(() {
+      _streamUrl = resolved;
+      _isTestStream = _normalizeStreamUrl(result) == null;
+    });
+    _openStream(resolved);
   }
 
   @override
   void dispose() {
+    _loadingTimer?.cancel();
+    _errorSub?.cancel();
+    _playingSub?.cancel();
     _player.dispose();
     super.dispose();
   }
@@ -370,7 +484,7 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
   Widget build(BuildContext context) {
     return BgScaffold(
       appBar: AppBar(backgroundColor: Colors.transparent, title: Text(widget.title)),
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(14),
         child: Column(
           children: [
@@ -380,7 +494,26 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
                 aspectRatio: 16 / 9,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(12),
-                  child: Video(controller: _controller),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Video(controller: _controller),
+                      if (_opening)
+                        const Center(child: CircularProgressIndicator(color: Color(0xFF2AA8A8))),
+                      if (_error != null)
+                        Center(
+                          child: Container(
+                            padding: const EdgeInsets.all(8),
+                            color: Colors.black54,
+                            child: Text(
+                              'Yayın açılamadı. Linki düzenleyin veya yeniden deneyin.',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(fontSize: 12, color: Colors.orangeAccent),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -391,8 +524,34 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
                 children: [
                   const Text('● CANLI YAYIN AKIŞI (Donanım Hızlandırmalı)', style: TextStyle(color: Color(0xFF4ADE80), fontWeight: FontWeight.bold)),
                   const SizedBox(height: 6),
-                  Text('Kaynak: ${widget.streamUrl.isEmpty ? "Test Canlı Kamera Yayını (HLS/RTSP)" : widget.streamUrl}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                  Text(
+                    _isTestStream
+                        ? 'Kaynak: Test Canlı Kamera Yayını (HLS/RTSP) - $_testStreamUrl'
+                        : 'Kaynak: $_streamUrl',
+                    style: const TextStyle(fontSize: 12, color: Colors.white70),
+                  ),
+                  if (_isTestStream) ...[
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Geçerli bir http/https/rtsp kamera linki bulunamadığı için örnek test akışı başlatıldı.',
+                      style: TextStyle(fontSize: 12, color: Colors.orangeAccent),
+                    ),
+                  ],
                 ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF2AA8A8),
+                  foregroundColor: Colors.black,
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                ),
+                onPressed: _editLink,
+                icon: const Icon(Icons.edit),
+                label: const Text('Kamera Linki Düzenle', style: TextStyle(fontWeight: FontWeight.bold)),
               ),
             ),
           ],

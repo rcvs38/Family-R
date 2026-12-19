@@ -1,7 +1,6 @@
 import 'global_radar.dart';
 import 'cloud_media.dart';
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
@@ -12,9 +11,30 @@ import 'package:geolocator/geolocator.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'models.dart';
+
+const String _osmTileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+Map<String, String> _parseExtraInfo(String raw) {
+  final map = <String, String>{};
+  for (final part in raw.split(RegExp(r'\r?\n|\|'))) {
+    final idx = part.indexOf(':');
+    if (idx <= 0) continue;
+    final key = part.substring(0, idx).trim();
+    final value = part.substring(idx + 1).trim();
+    if (key.isNotEmpty && value.isNotEmpty) map[key] = value;
+  }
+  return map;
+}
+
+String _pickInfo(Map<String, String> info, List<String> keys) {
+  for (final k in keys) {
+    final v = info[k];
+    if (v != null && v.trim().isNotEmpty) return v.trim();
+  }
+  return '';
+}
 
 class Universal14ControlPanel extends StatefulWidget {
   final RegisteredItem item;
@@ -63,27 +83,111 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
         widget.item.lat = pos.latitude;
         widget.item.lng = pos.longitude;
       });
-      _checkGeofences(pos);
     });
   }
 
-  /// Geofencing: alert when the device leaves / enters a safe zone.
-  void _checkGeofences(Position pos) {
+  /// Evaluates the safe zones for the given position without showing any
+  /// automatic popup. Called only from the "4. Güvenli Bölgeler" action.
+  void _evaluateGeofences(Position pos) {
     for (final zone in _safeZones) {
-      final name = zone.$1;
-      final zoneLat = zone.$2;
-      final zoneLng = zone.$3;
-      final radius = zone.$4;
-      final distance = _haversineDistance(pos.latitude, pos.longitude, zoneLat, zoneLng);
-      final inside = distance <= radius;
-      final wasInside = _safeZoneStatus.containsKey(name);
-      if (!inside && wasInside) {
-        _showInfo('⚠️ Geofence Uyarısı', '$name bölgesinden çıkıldı! (Mesafe: ${distance.toStringAsFixed(0)} m)');
-      } else if (inside && !wasInside) {
-        _showInfo('✅ Geofence', '$name bölgesine girildi.');
-      }
-      _safeZoneStatus[name] = inside;
+      final distance = _haversineDistance(pos.latitude, pos.longitude, zone.$2, zone.$3);
+      _safeZoneStatus[zone.$1] = distance <= zone.$4;
     }
+  }
+
+  Future<void> _openSafeZones() async {
+    Position? pos;
+    if (await _ensureLocationPermission()) {
+      try {
+        pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(timeLimit: Duration(seconds: 6)),
+        );
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    if (pos == null) {
+      _showInfo('Güvenli Bölgeler', 'Mevcut GPS konumu alınamadı. Lütfen konum iznini ve GPS ayarlarını kontrol edin.');
+      return;
+    }
+    final current = pos;
+    widget.item.lat = current.latitude;
+    widget.item.lng = current.longitude;
+    setState(() => _evaluateGeofences(current));
+    await widget.onSave();
+    if (!mounted) return;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialog) {
+          final zones = _safeZones.map((zone) {
+            final distance = _haversineDistance(
+              current.latitude,
+              current.longitude,
+              zone.$2,
+              zone.$3,
+            );
+            final inside = distance <= zone.$4;
+            return (zone.$1, distance, inside, zone.$4);
+          }).toList();
+          return AlertDialog(
+            backgroundColor: const Color(0xFF0E2923),
+            title: const Text('4. Güvenli Bölgeler', style: TextStyle(color: Color(0xFF4ADE80))),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Mevcut Konum: ${current.latitude.toStringAsFixed(5)}, ${current.longitude.toStringAsFixed(5)}',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 10),
+                  for (final z in zones)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text(
+                        '${z.$3 ? "✅" : "⚠️"} ${z.$1}: ${z.$3 ? "İçinde" : "Dışında"} '
+                        '(${z.$2.toStringAsFixed(0)} m / ${z.$4.toStringAsFixed(0)} m)',
+                        style: TextStyle(color: z.$3 ? const Color(0xFF4ADE80) : Colors.orangeAccent),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx),
+                child: const Text('Kapat'),
+              ),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF2AA8A8),
+                  foregroundColor: Colors.black,
+                ),
+                icon: const Icon(Icons.my_location),
+                label: const Text('Güvenli Merkez Yap'),
+                onPressed: () async {
+                  setDialog(() {
+                    _safeZones.removeWhere((z) => z.$1 == 'Güvenli Merkez');
+                    _safeZones.insert(0, ('Güvenli Merkez', current.latitude, current.longitude, 200));
+                    _evaluateGeofences(current);
+                  });
+                  setState(() {});
+                  await widget.onSave();
+                  if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Mevcut GPS konumu Güvenli Merkez olarak kaydedildi.')),
+                    );
+                  }
+                },
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   static double _haversineDistance(double lat1, double lng1, double lat2, double lng2) {
@@ -118,7 +222,7 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
         Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(16), child: FlutterMap(
           options: MapOptions(initialCenter: LatLng(lat, lng), initialZoom: 15),
           children: [
-            TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.familyr.family_r'),
+            TileLayer(urlTemplate: _osmTileUrl, userAgentPackageName: 'com.familyr.family_r'),
             MarkerLayer(markers: [Marker(point: LatLng(lat, lng), width: 60, height: 60, child: const Icon(Icons.location_on, color: Colors.redAccent, size: 46))]),
           ],
         ))),
@@ -129,32 +233,29 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
     }
   }
 
-  Future<void> _fetchLegalCameras() async {
-    showDialog(context: context, barrierDismissible: false, builder: (_) => const Center(child: CircularProgressIndicator()));
-    List<String> roads = ['A3 Frankfurt', 'A5 Frankfurt-West', 'A66 Wiesbaden'];
-    try {
-      final res = await http.get(Uri.parse('https://autobahn.de')).timeout(const Duration(seconds: 5));
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body);
-        if (data['roads'] is List) roads = (data['roads'] as List).take(12).map((e) => 'Otoyol / Şehir Kamerası: $e').toList();
-      }
-    } catch (_) {}
-    if (!mounted) return;
-    Navigator.pop(context);
-    showModalBottomSheet(context: context, backgroundColor: const Color(0xFF0E2923), builder: (_) => ListView.builder(
-      padding: const EdgeInsets.all(16), itemCount: roads.length + 1,
-      itemBuilder: (_, i) {
-        if (i == 0) return Text('${widget.item.name} Çevresindeki Yasal Kameralar (500m - 3km)', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF4ADE80)));
-        return ListTile(
-          leading: const Icon(Icons.videocam, color: Color(0xFF2AA8A8)), title: Text(roads[i - 1]),
-          subtitle: const Text('Kamuya Açık Trafik & Şehir Kamerası'),
-          trailing: ElevatedButton(onPressed: () { Navigator.pop(context); _showStreamViewer('${roads[i - 1]} (Canlı)'); }, child: const Text('Bağlan')),
-        );
-      },
-    ));
+  void _showStreamViewer(String title) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => LiveCameraPlayerScreen(
+          title: title,
+          streamUrl: widget.item.rtspOrPhone,
+          item: widget.item,
+          onSave: widget.onSave,
+        ),
+      ),
+    );
   }
 
-  void _showStreamViewer(String title) { Navigator.push(context, MaterialPageRoute(builder: (_) => LiveCameraPlayerScreen(title: title, streamUrl: widget.item.rtspOrPhone))); }
+  Future<void> _openIdentityCard() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => IdentityCardScreen(item: widget.item, onSave: widget.onSave),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
 
   Future<void> _generatePolicePdf() async {
     final pdf = pw.Document();
@@ -234,11 +335,13 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
         _showInfo('Rota Geçmişi', text);
         break;
       case 3:
-        final zonesText = _safeZoneStatus.keys.map((k) => '$k: ${_safeZoneStatus[k] == true ? "Açık" : "Kapalı"}').join('\n');
-        _showInfo('Güvenli Bölgeler (Geofencing)', zonesText.isEmpty ? 'Bölge kontrolü başlatılmadı' : zonesText);
+        await _openSafeZones();
         break;
       case 4:
-        await launchUrl(Uri.parse('https://google.com{widget.item.lat},${widget.item.lng}'), mode: LaunchMode.externalApplication);
+        await launchUrl(
+          Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${widget.item.lat},${widget.item.lng}'),
+          mode: LaunchMode.externalApplication,
+        );
         break;
       case 5:
         _showStreamViewer('${widget.item.name} - Canlı Kamera');
@@ -273,7 +376,7 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
         await _generatePolicePdf();
         break;
       case 13:
-        _showInfo('Kimlik, Sağlık & Kart', '${widget.item.name}\n\n${widget.item.extraInfo.isEmpty ? "Ayarlar (⚙️) kısmından bilgi ekleyin." : widget.item.extraInfo}');
+        await _openIdentityCard();
         break;
     }
   }
@@ -318,6 +421,187 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
           },
         )),
       ]),
+    );
+  }
+}
+
+class IdentityCardScreen extends StatefulWidget {
+  final RegisteredItem item;
+  final Future<void> Function() onSave;
+  const IdentityCardScreen({super.key, required this.item, required this.onSave});
+
+  @override
+  State<IdentityCardScreen> createState() => _IdentityCardScreenState();
+}
+
+class _IdentityCardScreenState extends State<IdentityCardScreen> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _idCtrl;
+  late final TextEditingController _bloodCtrl;
+  late final TextEditingController _allergyCtrl;
+  late final TextEditingController _plateCtrl;
+  late final TextEditingController _emergencyCtrl;
+  late final TextEditingController _rtspCtrl;
+  late final Map<String, String> _otherInfo;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final info = _parseExtraInfo(widget.item.extraInfo);
+    _otherInfo = Map<String, String>.from(info)
+      ..removeWhere((key, value) => const {
+            'Ad Soyad',
+            'Kimlik/Pasaport No',
+            'Pasaport',
+            'Kimlik',
+            'Kan Grubu',
+            'Alerji/İlaçlar',
+            'Alerji',
+            'İlaçlar',
+            'Araç Plakası/Sigorta',
+            'Plaka',
+            'Sigorta',
+            'Acil İletişim No',
+            'Komşu Acil',
+            'Acil İletişim',
+            'Kamera RTSP Linki',
+          }.contains(key));
+    _nameCtrl = TextEditingController(text: widget.item.name);
+    _idCtrl = TextEditingController(
+      text: _pickInfo(info, const ['Kimlik/Pasaport No', 'Pasaport', 'Kimlik']),
+    );
+    _bloodCtrl = TextEditingController(text: _pickInfo(info, const ['Kan Grubu']));
+    _allergyCtrl = TextEditingController(
+      text: _pickInfo(info, const ['Alerji/İlaçlar', 'Alerji', 'İlaçlar']),
+    );
+    final plate = _pickInfo(info, const ['Araç Plakası/Sigorta', 'Plaka']);
+    final insurance = _pickInfo(info, const ['Sigorta']);
+    _plateCtrl = TextEditingController(
+      text: plate.isNotEmpty && !plate.contains('Sigorta') && insurance.isNotEmpty
+          ? '$plate | Sigorta: $insurance'
+          : plate,
+    );
+    _emergencyCtrl = TextEditingController(
+      text: _pickInfo(info, const ['Acil İletişim No', 'Komşu Acil', 'Acil İletişim']),
+    );
+    _rtspCtrl = TextEditingController(text: widget.item.rtspOrPhone);
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _idCtrl.dispose();
+    _bloodCtrl.dispose();
+    _allergyCtrl.dispose();
+    _plateCtrl.dispose();
+    _emergencyCtrl.dispose();
+    _rtspCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final name = _nameCtrl.text.trim();
+    if (name.isNotEmpty) widget.item.name = name;
+    widget.item.rtspOrPhone = _rtspCtrl.text.trim();
+
+    final entries = <String, String>{
+      ..._otherInfo,
+      if (_idCtrl.text.trim().isNotEmpty) 'Kimlik/Pasaport No': _idCtrl.text.trim(),
+      if (_bloodCtrl.text.trim().isNotEmpty) 'Kan Grubu': _bloodCtrl.text.trim(),
+      if (_allergyCtrl.text.trim().isNotEmpty) 'Alerji/İlaçlar': _allergyCtrl.text.trim(),
+      if (_plateCtrl.text.trim().isNotEmpty) 'Araç Plakası/Sigorta': _plateCtrl.text.trim(),
+      if (_emergencyCtrl.text.trim().isNotEmpty) 'Acil İletişim No': _emergencyCtrl.text.trim(),
+    };
+    widget.item.extraInfo = entries.entries.map((e) => '${e.key}: ${e.value}').join('\n');
+    await widget.onSave();
+    if (!mounted) return;
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Kimlik & Kart bilgileri kaydedildi.')),
+    );
+    Navigator.pop(context);
+  }
+
+  InputDecoration _decoration(String label, IconData icon) => InputDecoration(
+        labelText: label,
+        prefixIcon: Icon(icon),
+        border: const OutlineInputBorder(),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return BgScaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        title: const Text('14. Kimlik & Kart'),
+      ),
+      child: Column(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(14),
+              child: glassCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(controller: _nameCtrl, decoration: _decoration('Ad Soyad', Icons.person)),
+                    const SizedBox(height: 12),
+                    TextField(controller: _idCtrl, decoration: _decoration('Kimlik/Pasaport No', Icons.badge)),
+                    const SizedBox(height: 12),
+                    TextField(controller: _bloodCtrl, decoration: _decoration('Kan Grubu', Icons.bloodtype)),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _allergyCtrl,
+                      maxLines: 2,
+                      decoration: _decoration('Alerji/İlaçlar', Icons.medication),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _plateCtrl,
+                      decoration: _decoration('Araç Plakası/Sigorta', Icons.directions_car),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _emergencyCtrl,
+                      keyboardType: TextInputType.phone,
+                      decoration: _decoration('Acil İletişim No', Icons.phone_in_talk),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _rtspCtrl,
+                      keyboardType: TextInputType.url,
+                      decoration: _decoration('Kamera RTSP Linki', Icons.videocam),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            top: false,
+            minimum: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+            child: SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF2AA8A8),
+                  foregroundColor: Colors.black,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+                onPressed: _saving ? null : _save,
+                icon: const Icon(Icons.save),
+                label: Text(
+                  _saving ? 'Kaydediliyor...' : 'Kaydet',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

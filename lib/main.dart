@@ -85,7 +85,7 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
           ElevatedButton.icon(
             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2AA8A8), foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 14)),
             icon: const Icon(Icons.login),
-            label: const Text('Hemen Giriş Yap', style: const TextStyle(fontWeight: FontWeight.bold)),
+            label: const Text('Hemen Giriş Yap', style: TextStyle(fontWeight: FontWeight.bold)),
             onPressed: () {
               if (!_gdpr) return;
               Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const HomeHubScreen()));
@@ -151,7 +151,7 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
       backgroundColor: const Color(0xFF0E2923),
       title: const Text('Yeni Kişi / Ev / Kapı / Araç Kamerası Ekle', style: TextStyle(fontSize: 16, color: Color(0xFF4ADE80))),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        DropdownButtonFormField<ItemCategory>(value: cat, decoration: const InputDecoration(labelText: 'Kategori Seçin'), items: const [
+        DropdownButtonFormField<ItemCategory>(initialValue: cat, decoration: const InputDecoration(labelText: 'Kategori Seçin'), items: const [
           DropdownMenuItem(value: ItemCategory.kisi, child: Text('Kişi (Aile Üyesi)')),
           DropdownMenuItem(value: ItemCategory.evIci, child: Text('Ev İçi / İş Yeri Kamerası')),
           DropdownMenuItem(value: ItemCategory.evKapisi, child: Text('Ev Kapısı Kamerası')),
