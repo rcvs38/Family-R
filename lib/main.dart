@@ -144,30 +144,38 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
 
   Future<void> _save() async { await _storage.write(key: 'family_r_items', value: jsonEncode(_items.map((e) => e.toJson()).toList())); for (final i in _items) { await CloudService.syncItem(i); } }
 
-  void _addDialog() {
+    void _addDialog() {
     final n = TextEditingController(); final s = TextEditingController(); final c = TextEditingController();
-    var cat = ItemCategory.kisi;
+    var cat = ItemCategory.evIci;
     showDialog(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
-      backgroundColor: const Color(0xFF0E2923), title: const Text('Yeni Kayıt Ekle'),
+      backgroundColor: const Color(0xFF0E2923),
+      title: const Text('Yeni Kişi / Ev / Kapı / Araç Kamerası Ekle', style: TextStyle(fontSize: 16, color: Color(0xFF4ADE80))),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        DropdownButtonFormField<ItemCategory>(initialValue: cat, items: const [
-          DropdownMenuItem(value: ItemCategory.kisi, child: Text('Kişi')),
-          DropdownMenuItem(value: ItemCategory.evIci, child: Text('Ev İçi Kamera')),
-          DropdownMenuItem(value: ItemCategory.evKapisi, child: Text('Ev Kapısı')),
-          DropdownMenuItem(value: ItemCategory.araba, child: Text('Araba / Dashcam')),
+        DropdownButtonFormField<ItemCategory>(value: cat, decoration: const InputDecoration(labelText: 'Kategori Seçin'), items: const [
+          DropdownMenuItem(value: ItemCategory.kisi, child: Text('Kişi (Aile Üyesi)')),
+          DropdownMenuItem(value: ItemCategory.evIci, child: Text('Ev İçi / İş Yeri Kamerası')),
+          DropdownMenuItem(value: ItemCategory.evKapisi, child: Text('Ev Kapısı Kamerası')),
+          DropdownMenuItem(value: ItemCategory.araba, child: Text('Araba / Dashcam Kamerası')),
         ], onChanged: (v) => setD(() => cat = v!)),
-        TextField(controller: n, decoration: const InputDecoration(labelText: 'Adı')),
+        const SizedBox(height: 8),
+        TextField(controller: n, decoration: const InputDecoration(labelText: 'Adı (Örn: Salon Kamerası, Araba 2)')),
+        const SizedBox(height: 8),
         TextField(controller: s, decoration: const InputDecoration(labelText: 'Konum / Açıklama')),
-        TextField(controller: c, decoration: const InputDecoration(labelText: 'Telefon No veya RTSP Linki')),
+        const SizedBox(height: 8),
+        TextField(controller: c, decoration: const InputDecoration(labelText: 'Kamera RTSP/HTTP Linki veya Tel No', hintText: 'rtsp://admin:1234@192.168.1.50:554/stream')),
       ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('İptal')),
-        ElevatedButton(onPressed: () async {
-          if (n.text.trim().isEmpty) return;
-          setState(() => _items.add(RegisteredItem(id: '${DateTime.now().millisecondsSinceEpoch}', name: n.text.trim(), category: cat, subtitle: s.text.isEmpty ? 'Frankfurt' : s.text, status: 'Hazır', lat: 50.1109, lng: 8.6821, rtspOrPhone: c.text)));
-          await _save();
-          if (ctx.mounted) Navigator.pop(ctx);
-        }, child: const Text('Kaydet')),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2AA8A8), foregroundColor: Colors.black),
+          onPressed: () async {
+            if (n.text.trim().isEmpty) return;
+            setState(() => _items.add(RegisteredItem(id: '${DateTime.now().millisecondsSinceEpoch}', name: n.text.trim(), category: cat, subtitle: s.text.isEmpty ? 'Kayıtlı Cihaz' : s.text, status: 'Aktif', lat: 50.0857, lng: 8.8277, rtspOrPhone: c.text.trim())));
+            await _save();
+            if (ctx.mounted) Navigator.pop(ctx);
+          },
+          child: const Text('Kaydet'),
+        ),
       ],
     )));
   }
