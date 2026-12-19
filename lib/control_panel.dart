@@ -112,7 +112,7 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
       appBar: AppBar(backgroundColor: Colors.transparent, title: Text('${widget.item.name} - ${liveMode ? "Canlı Konum (GPS)" : "Anlık Konum"}')),
       child: Column(children: [
         Padding(padding: const EdgeInsets.all(10), child: glassCard(child: Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
-          Text('Enlem: ${lat.toStringAsFixed(5)}'), Text('Boylam: ${lng.toStringAsFixed(5)}'), Text('ðŸ”‹ %${widget.item.battery}'),
+          Text('Enlem: ${lat.toStringAsFixed(5)}'), Text('Boylam: ${lng.toStringAsFixed(5)}'), Text('Pil: %${widget.item.battery}'),
         ]))),
         Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(16), child: FlutterMap(
           options: MapOptions(initialCenter: LatLng(lat, lng), initialZoom: 15),
@@ -160,7 +160,7 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
     pdf.addPage(pw.Page(build: (pw.Context ctx) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
       pw.Text('FAMILY-R ACIL DURUM / POLIS BILGI RAPORU', style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold)),
       pw.SizedBox(height: 12),
-      pw.Text('Kayitli Oge: ${widget.item.name}'), pw.Text('Durum: ${widget.item.status} | Pil: %${widget.item.battery}'),
+      pw.Text('Kayitli Oge: ${widget.item.name}'), pw.Text('Durum: ${widget.item.status} | Pil: Pil: %${widget.item.battery}'),
       pw.Text('Son GPS: ${widget.item.lat}, ${widget.item.lng}'), pw.Text('Konum: ${widget.item.subtitle}'),
       pw.Text('Iletisim / Cihaz: ${widget.item.rtspOrPhone}'), pw.Text('Kimlik / Plaka: ${widget.item.extraInfo}'),
       pw.Text('Zaman: ${DateTime.now()}'),
@@ -186,7 +186,7 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
       builder: (ctx, setModal) => Padding(
         padding: EdgeInsets.only(left: 16, right: 16, top: 16, bottom: MediaQuery.of(ctx).viewInsets.bottom + 16),
         child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('âš™ï¸ ${widget.item.name} - Özel Ayarlar', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          Text('${widget.item.name} - Özel Ayarlar', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           const SizedBox(height: 10),
           TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: '1. Öğe Adı')),
           TextField(controller: connCtrl, decoration: const InputDecoration(labelText: '2. Telefon No veya RTSP Kamera Linki')),
@@ -297,7 +297,7 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
             decoration: BoxDecoration(color: _isTalking ? Colors.redAccent : const Color(0xFF2AA8A8), borderRadius: BorderRadius.circular(16)),
             child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               Icon(_isTalking ? Icons.graphic_eq : Icons.mic, color: Colors.black, size: 28), const SizedBox(width: 10),
-              Text(_isTalking ? 'KONUŞULUYOR... (Bırakınca Gönderir)' : 'ðŸŽ™ï¸ BAS-KONUŞ: SESLİ TELSİZ', style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 15)),
+              Text(_isTalking ? 'KONUŞULUYOR... (Bırakınca Gönderir)' : 'BAS-KONUŞ: SESLİ TELSİZ', style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 15)),
             ]),
           ),
         )),

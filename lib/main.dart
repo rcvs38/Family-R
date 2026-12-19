@@ -151,10 +151,10 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
       backgroundColor: const Color(0xFF0E2923), title: const Text('Yeni Kayıt Ekle'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
         DropdownButtonFormField<ItemCategory>(initialValue: cat, items: const [
-          DropdownMenuItem(value: ItemCategory.kisi, child: Text('ðŸ‘¤ Kişi')),
-          DropdownMenuItem(value: ItemCategory.evIci, child: Text('ðŸ  Ev İçi Kamera')),
-          DropdownMenuItem(value: ItemCategory.evKapisi, child: Text('ðŸšª Ev Kapısı')),
-          DropdownMenuItem(value: ItemCategory.araba, child: Text('ðŸš— Araba / Dashcam')),
+          DropdownMenuItem(value: ItemCategory.kisi, child: Text('Kişi')),
+          DropdownMenuItem(value: ItemCategory.evIci, child: Text('Ev İçi Kamera')),
+          DropdownMenuItem(value: ItemCategory.evKapisi, child: Text('Ev Kapısı')),
+          DropdownMenuItem(value: ItemCategory.araba, child: Text('Araba / Dashcam')),
         ], onChanged: (v) => setD(() => cat = v!)),
         TextField(controller: n, decoration: const InputDecoration(labelText: 'Adı')),
         TextField(controller: s, decoration: const InputDecoration(labelText: 'Konum / Açıklama')),
@@ -177,12 +177,12 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
   @override
   Widget build(BuildContext context) {
     final list = _items.where((i) => _filter == 0 || i.category.index == _filter - 1).toList();
-    final tabs = ['Tümü', 'ðŸ‘¤ Kişiler', 'ðŸ  Ev İçi', 'ðŸšª Ev Kapısı', 'ðŸš— Araba'];
+    final tabs = ['Tümü', 'Kişiler', 'Ev İçi', 'Ev Kapısı', 'Araba'];
     return BgScaffold(
       appBar: AppBar(
         backgroundColor: Colors.transparent, elevation: 0,
         leading: Padding(padding: const EdgeInsets.all(8), child: Image.asset('assets/images/app_logo.png')),
-        title: const Text('Kayıtlı Olanlar', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text('Kayıtlılar', style: TextStyle(fontWeight: FontWeight.bold)),
         actions: [
           TextButton.icon(onPressed: _addDialog, icon: const Icon(Icons.add_circle, color: Color(0xFF4ADE80)), label: const Text('Ekle', style: TextStyle(color: Color(0xFF4ADE80), fontWeight: FontWeight.bold))),
           IconButton(icon: const Icon(Icons.settings), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GeneralSettingsScreen()))),
@@ -203,7 +203,7 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(item.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                 Text(item.subtitle, style: const TextStyle(color: Colors.white70, fontSize: 13)),
-                Text('â— ${item.status} • ðŸ”‹ %${item.battery}', style: const TextStyle(color: Color(0xFF4ADE80), fontSize: 12)),
+                Text('${item.status} • Pil: %${item.battery}', style: const TextStyle(color: Color(0xFF4ADE80), fontSize: 12)),
               ])),
               const Column(children: [Icon(Icons.grid_view_rounded, color: Color(0xFF2AA8A8)), Text('14 Menü', style: TextStyle(fontSize: 11))]),
             ])),
@@ -226,7 +226,7 @@ class _GeneralSettingsScreenState extends State<GeneralSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return BgScaffold(
-      appBar: AppBar(backgroundColor: Colors.transparent, title: const Text('âš™ï¸ Genel Uygulama Ayarları')),
+      appBar: AppBar(backgroundColor: Colors.transparent, title: const Text('Genel Uygulama Ayarları')),
       child: ListView(padding: const EdgeInsets.all(14), children: [
         glassCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('1. Aile Grubu & Roller', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4ADE80))),
