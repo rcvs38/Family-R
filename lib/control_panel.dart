@@ -1,3 +1,4 @@
+import 'global_radar.dart';
 import 'cloud_media.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -163,7 +164,7 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
       pw.Text('Kayitli Oge: ${widget.item.name}'), pw.Text('Durum: ${widget.item.status} | Pil: Pil: %${widget.item.battery}'),
       pw.Text('Son GPS: ${widget.item.lat}, ${widget.item.lng}'), pw.Text('Konum: ${widget.item.subtitle}'),
       pw.Text('Iletisim / Cihaz: ${widget.item.rtspOrPhone}'), pw.Text('Kimlik / Plaka: ${widget.item.extraInfo}'),
-      pw.Text('Zaman: ${DateTime.now()}'),
+      pw.Text('Yakin Cevre Kameralari: Kuresel Overpass API (1.5km) uzerinden taranabilir.'), pw.Text('Zaman: ${DateTime.now()}'),
     ])));
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/FamilyR_Acil_Rapor_${widget.item.id}.pdf');
@@ -243,7 +244,7 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
         _showStreamViewer('${widget.item.name} - Canlı Kamera');
         break;
       case 6:
-        await _fetchLegalCameras();
+        Navigator.push(context, MaterialPageRoute(builder: (_) => GlobalCameraRadarScreen(item: widget.item, onSave: widget.onSave)));
         break;
       case 7:
         _showStreamViewer('${widget.item.name} - Çoklu Kamera (Grid)');
