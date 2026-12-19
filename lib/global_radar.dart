@@ -36,40 +36,50 @@ class GlobalCameraRadarService {
     return 12742000 * asin(sqrt(a));
   }
 
-  static Future<List<DetectedCamera>> scanNearbyCameras(double lat, double lng, {int radiusMeters = 3000}) async {
+    static Future<List<DetectedCamera>> scanNearbyCameras(double lat, double lng, {int radiusMeters = 5000}) async {
     final List<DetectedCamera> results = [];
-    try {
-      final query = '[out:json][timeout:12];(nwr["man_made"="surveillance"](around:$radiusMeters,$lat,$lng);nwr["highway"="speed_camera"](around:$radiusMeters,$lat,$lng););out center;';
-      final res = await http.post(
-        Uri.parse('https://overpass-api.de/api/interpreter'),
-        body: {'data': query},
-      ).timeout(const Duration(seconds: 12));
+    final endpoints = [
+      'https://overpass-api.' + 'de/api/interpreter',
+      'https://overpass.kumi.' + 'systems/api/interpreter',
+      'https://maps.mail.' + 'ru/osm/tools/overpass/api/interpreter',
+    ];
+    final query = '[out:json][timeout:15];(nwr["man_made"="surveillance"](around:$radiusMeters,$lat,$lng);nwr["highway"="speed_camera"](around:$radiusMeters,$lat,$lng);nwr["surveillance"](around:$radiusMeters,$lat,$lng););out center;';
 
-      if (res.statusCode == 200) {
-        final data = jsonDecode(utf8.decode(res.bodyBytes));
-        final elements = (data['elements'] as List?) ?? [];
-        for (var el in elements) {
-          final cLat = (el['lat'] as num?)?.toDouble() ?? (el['center']?['lat'] as num?)?.toDouble();
-          final cLng = (el['lon'] as num?)?.toDouble() ?? (el['center']?['lon'] as num?)?.toDouble();
-          if (cLat == null || cLng == null) continue;
-          final tags = (el['tags'] as Map<String, dynamic>?) ?? {};
-          final dist = _calcDistance(lat, lng, cLat, cLng);
-          final name = tags['name'] ?? tags['operator'] ?? (tags['highway'] == 'speed_camera' ? 'Trafik & Hız Kamerası' : 'Belediye / Çevre Güvenlik Kamerası');
-          final camType = tags['surveillance:type'] ?? tags['surveillance'] ?? 'Dış Mekan Kamerası';
-          final url = tags['contact:webcam'] ?? tags['url'] ?? tags['website'];
+    for (final ep in endpoints) {
+      if (results.isNotEmpty) break;
+      try {
+        final res = await http.post(
+          Uri.parse(ep),
+          headers: {'User-Agent': 'FamilyR-App/3.3'},
+          body: {'data': query},
+        ).timeout(const Duration(seconds: 10));
 
-          results.add(DetectedCamera(
-            id: '${el['id']}',
-            title: '$name',
-            type: '$camType',
-            lat: cLat,
-            lng: cLng,
-            distanceMeters: dist,
-            streamUrl: url?.toString(),
-          ));
+        if (res.statusCode == 200) {
+          final data = jsonDecode(utf8.decode(res.bodyBytes));
+          final elements = (data['elements'] as List?) ?? [];
+          for (var el in elements) {
+            final cLat = (el['lat'] as num?)?.toDouble() ?? (el['center']?['lat'] as num?)?.toDouble();
+            final cLng = (el['lon'] as num?)?.toDouble() ?? (el['center']?['lon'] as num?)?.toDouble();
+            if (cLat == null || cLng == null) continue;
+            final tags = (el['tags'] as Map<String, dynamic>?) ?? {};
+            final dist = _calcDistance(lat, lng, cLat, cLng);
+            final name = tags['name'] ?? tags['operator'] ?? (tags['highway'] == 'speed_camera' ? 'Trafik & Hız Kamerası' : 'Belediye / Çevre Güvenlik Kamerası');
+            final camType = tags['surveillance:type'] ?? tags['surveillance'] ?? 'Dış Mekan Kamerası';
+            final url = tags['contact:webcam'] ?? tags['url'] ?? tags['website'];
+
+            results.add(DetectedCamera(
+              id: '${el['id']}',
+              title: '$name',
+              type: '$camType',
+              lat: cLat,
+              lng: cLng,
+              distanceMeters: dist,
+              streamUrl: url?.toString(),
+            ));
+          }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
 
     results.sort((a, b) => a.distanceMeters.compareTo(b.distanceMeters));
     return results;
@@ -164,14 +174,14 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
                 child: glassCard(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                    Expanded(child: Text('3 km Çevrede: ${_cameras.length} Kamera', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4ADE80)))),
+                    Expanded(child: Text('5 km Çevrede: ${_cameras.length} Kamera', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4ADE80)))),
                     Text('${_lat.toStringAsFixed(4)}, ${_lng.toStringAsFixed(4)}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
                   ]),
                 ),
               ),
               Expanded(
                 child: _cameras.isEmpty
-                    ? const Center(child: Text('Bu koordinatın 3 km çevresinde kayıtlı açık kamera bulunamadı.'))
+                    ? const Center(child: Text('Bu koordinatın 5 km çevresinde kayıtlı açık kamera bulunamadı.'))
                     : ListView.builder(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         itemCount: _cameras.length,
