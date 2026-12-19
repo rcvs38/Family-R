@@ -141,7 +141,7 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
     } catch (_) {}
     if (!mounted) return;
     Navigator.pop(context);
-    Navigator.push(context, MaterialPageRoute(builder: (ctx) => Scaffold(backgroundColor: const Color(0xFF0E2923), appBar: AppBar(backgroundColor: Colors.transparent, foregroundColor: Colors.white, title: const Text('Ayarlar & Kamera Ekle')), body: SafeArea(context: context, backgroundColor: const Color(0xFF0E2923), builder: (_) => ListView.builder(
+    showModalBottomSheet(context: context, isScrollControlled: true, backgroundColor: const Color(0xFF0E2923), builder: (_) => ListView.builder(
       padding: const EdgeInsets.all(16), itemCount: roads.length + 1,
       itemBuilder: (_, i) {
         if (i == 0) return Text('${widget.item.name} Çevresindeki Yasal Kameralar (500m - 3km)', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF4ADE80)));
@@ -183,9 +183,9 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
     final connCtrl = TextEditingController(text: widget.item.rtspOrPhone);
     final infoCtrl = TextEditingController(text: widget.item.extraInfo);
     double speed = widget.item.speedLimit;
-    Navigator.push(context, MaterialPageRoute(builder: (ctx) => Scaffold(backgroundColor: const Color(0xFF0E2923), appBar: AppBar(backgroundColor: Colors.transparent, foregroundColor: Colors.white, title: const Text('Ayarlar & Kamera Ekle')), body: SafeArea(context: context,  StatefulBuilder(
+    showModalBottomSheet(context: context, isScrollControlled: true, backgroundColor: const Color(0xFF0E2923), builder: (ctx) => SafeArea(child: StatefulBuilder(
       builder: (ctx, setModal) => Padding(
-        padding: EdgeInsets.only(left: 16, right: 16, top: 16, bottom: 60)),
+        padding: EdgeInsets.only(left: 16, right: 16, top: 16, bottom: MediaQuery.of(ctx).viewInsets.bottom + 80))),
         child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('${widget.item.name} - Özel Ayarlar', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           const SizedBox(height: 10),
