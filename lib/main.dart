@@ -65,10 +65,8 @@ class PhoneLoginScreen extends StatefulWidget {
 
 class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
   final _phoneCtrl = TextEditingController(text: '+49 170 0000000');
-  final _otpCtrl = TextEditingController();
-  bool _otpSent = false;
+  final _codeCtrl = TextEditingController(text: 'FAM-2026-R');
   bool _gdpr = true;
-  String? _lastError;
 
   @override
   Widget build(BuildContext context) {
@@ -78,45 +76,21 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
         Image.asset('assets/images/app_logo.png', width: 130, height: 130),
         const SizedBox(height: 20),
         glassCard(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Text('Telefon Numarası ile Giriş / Kayıt', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const Text('Aile Hesabı Girişi', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           const SizedBox(height: 12),
-          TextField(controller: _phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Telefon Numarası (+49 / +90)', prefixIcon: Icon(Icons.phone_android), border: OutlineInputBorder())),
-          if (_otpSent) ...[
-            const SizedBox(height: 12),
-            TextField(controller: _otpCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'SMS Doğrulama Kodu (Demo: 123456)', prefixIcon: Icon(Icons.lock), border: OutlineInputBorder())),
-          ],
+          TextField(controller: _phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Telefon Numaranız (İsteğe Bağlı)', prefixIcon: Icon(Icons.phone_android), border: OutlineInputBorder())),
+          const SizedBox(height: 12),
+          TextField(controller: _codeCtrl, decoration: const InputDecoration(labelText: 'Aile Grup Kodu', prefixIcon: Icon(Icons.group), border: OutlineInputBorder())),
           CheckboxListTile(value: _gdpr, contentPadding: EdgeInsets.zero, onChanged: (v) => setState(() => _gdpr = v ?? false), title: const Text('DSGVO / Açık Rıza ve Konum Paylaşım Şartlarını Onaylıyorum', style: TextStyle(fontSize: 12))),
           ElevatedButton.icon(
             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2AA8A8), foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 14)),
-            icon: Icon(_otpSent ? Icons.verified_user : Icons.sms),
-            label: Text(_otpSent ? 'Doğrula ve Giriş Yap' : 'Hemen Giriş Yap', style: const TextStyle(fontWeight: FontWeight.bold)),
+            icon: const Icon(Icons.login),
+            label: const Text('Hemen Giriş Yap', style: const TextStyle(fontWeight: FontWeight.bold)),
             onPressed: () {
               if (!_gdpr) return;
-              if (!_otpSent) {
-                // First press: send OTP
-                CloudService.sendOtp(_phoneCtrl.text).then((sent) {
-                  if (sent) {
-                    setState(() => _otpSent = true);
-                  } else {
-                    setState(() => _lastError = 'SMS gönderilemedi. Telefon numarasını kontrol edin.');
-                  }
-                });
-              } else {
-                // Second press: verify OTP
-                CloudService.verifyOtp(_phoneCtrl.text, _otpCtrl.text).then((verified) {
-                  if (verified && context.mounted) {
-                    Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const HomeHubScreen()));
-                  } else {
-                    setState(() => _lastError = 'Doğrulama kodu hatalı veya expired.');
-                  }
-                });
-              }
+              Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const HomeHubScreen()));
             },
           ),
-          if (_lastError != null) ...[
-            const SizedBox(height: 8),
-            Text(_lastError!, style: const TextStyle(color: Colors.red, fontSize: 12)),
-          ],
         ])),
       ])),
     );
