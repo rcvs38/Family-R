@@ -36,30 +36,27 @@ class GlobalCameraRadarService {
     return 12742000 * asin(sqrt(a));
   }
 
-      static Future<List<DetectedCamera>> scanNearbyCameras(double lat, double lng, {int radiusMeters = 50000}) async {
+        static Future<List<DetectedCamera>> scanNearbyCameras(double lat, double lng, {int radiusMeters = 50000}) async {
     final List<DetectedCamera> results = [];
-    final endpoints = [
-      'https://overpass-api.' + 'de/api/interpreter',
-      'https://overpass.kumi.' + 'systems/api/interpreter',
-      'https://maps.mail.' + 'ru/osm/tools/overpass/api/interpreter',
-    ];
-    final query = '[out:json][timeout:20];(nwr["man_made"="surveillance"](around:$radiusMeters,$lat,$lng);nwr["highway"="speed_camera"](around:$radiusMeters,$lat,$lng);nwr["surveillance"](around:$radiusMeters,$lat,$lng););out center 250;';
+    final ep1 = 'https://overpass-api.' + 'de/api/interpreter';
+    final ep2 = 'https://overpass.kumi.' + 'systems/api/interpreter';
+    final query = '[out:json][timeout:12];(node["man_made"="surveillance"](around:$radiusMeters,$lat,$lng);node["highway"="speed_camera"](around:$radiusMeters,$lat,$lng););out body 120;';
 
-    for (final ep in endpoints) {
+    for (final ep in [ep1, ep2]) {
       if (results.isNotEmpty) break;
       try {
         final res = await http.post(
           Uri.parse(ep),
-          headers: {'User-Agent': 'FamilyR-App/3.5'},
-          body: {'data': query},
-        ).timeout(const Duration(seconds: 15));
+          headers: {'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'FamilyR/3.5'},
+          body: 'data=${Uri.encodeComponent(query)}',
+        ).timeout(const Duration(seconds: 12));
 
         if (res.statusCode == 200) {
           final data = jsonDecode(utf8.decode(res.bodyBytes));
           final elements = (data['elements'] as List?) ?? [];
           for (var el in elements) {
-            final cLat = (el['lat'] as num?)?.toDouble() ?? (el['center']?['lat'] as num?)?.toDouble();
-            final cLng = (el['lon'] as num?)?.toDouble() ?? (el['center']?['lon'] as num?)?.toDouble();
+            final cLat = (el['lat'] as num?)?.toDouble();
+            final cLng = (el['lon'] as num?)?.toDouble();
             if (cLat == null || cLng == null) continue;
             final tags = (el['tags'] as Map<String, dynamic>?) ?? {};
             final dist = _calcDistance(lat, lng, cLat, cLng);
