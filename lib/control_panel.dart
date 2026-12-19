@@ -1,7 +1,9 @@
 import 'cloud_media.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'dart:math' as math;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -24,19 +26,85 @@ class Universal14ControlPanel extends StatefulWidget {
 
 class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
   bool _isTalking = false;
+  StreamSubscription<Position>? _positionStreamSub;
+  final List<Position> _routeHistory = [];
+  // Geofencing: safe zones (name, lat, lng, radius in meters)
+  final List<(String, double, double, double)> _safeZones = [
+    ('Ev Bölgesi', 50.1109, 8.6821, 150),
+    ('Okul / İş', 50.1155, 8.6724, 200),
+  ];
+  // Track zone status for geofence updates
+  final Map<String, bool> _safeZoneStatus = {};
+
+  @override
+  void dispose() {
+    _positionStreamSub?.cancel();
+    super.dispose();
+  }
+
+  Future<bool> _ensureLocationPermission() async {
+    var perm = await Geolocator.checkPermission();
+    if (perm == LocationPermission.denied) {
+      perm = await Geolocator.requestPermission();
+    }
+    return perm == LocationPermission.whileInUse || perm == LocationPermission.always;
+  }
+
+  /// Starts a real geolocator stream, updates the live position,
+  /// records route history and evaluates geofences.
+  Future<void> _startLocationStream() async {
+    if (!await _ensureLocationPermission()) return;
+    _positionStreamSub?.cancel();
+    _positionStreamSub = Geolocator.getPositionStream().listen((pos) {
+      if (!mounted) return;
+      setState(() {
+        _routeHistory.add(pos);
+        widget.item.lat = pos.latitude;
+        widget.item.lng = pos.longitude;
+      });
+      _checkGeofences(pos);
+    });
+  }
+
+  /// Geofencing: alert when the device leaves / enters a safe zone.
+  void _checkGeofences(Position pos) {
+    for (final zone in _safeZones) {
+      final name = zone.$1;
+      final zoneLat = zone.$2;
+      final zoneLng = zone.$3;
+      final radius = zone.$4;
+      final distance = _haversineDistance(pos.latitude, pos.longitude, zoneLat, zoneLng);
+      final inside = distance <= radius;
+      final wasInside = _safeZoneStatus.containsKey(name);
+      if (!inside && wasInside) {
+        _showInfo('⚠️ Geofence Uyarısı', '$name bölgesinden çıkıldı! (Mesafe: ${distance.toStringAsFixed(0)} m)');
+      } else if (inside && !wasInside) {
+        _showInfo('✅ Geofence', '$name bölgesine girildi.');
+      }
+      _safeZoneStatus[name] = inside;
+    }
+  }
+
+  static double _haversineDistance(double lat1, double lng1, double lat2, double lng2) {
+    const r = 6371000.0;
+    final dLat = (lat2 - lat1) * math.pi / 180.0;
+    final dLng = (lng2 - lng1) * math.pi / 180.0;
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) + math.cos(lat1 * math.pi / 180.0) * math.cos(lat2 * math.pi / 180.0) * math.sin(dLng / 2) * math.sin(dLng / 2);
+    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+  }
 
   Future<void> _openLiveMap(bool liveMode) async {
     double lat = widget.item.lat;
     double lng = widget.item.lng;
     try {
-      var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
-      final pos = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(timeLimit: Duration(seconds: 4)));
-      lat = pos.latitude;
-      lng = pos.longitude;
-      widget.item.lat = lat;
-      widget.item.lng = lng;
-      await widget.onSave();
+      if (await _ensureLocationPermission()) {
+        final pos = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(timeLimit: Duration(seconds: 4)));
+        lat = pos.latitude;
+        lng = pos.longitude;
+        widget.item.lat = lat;
+        widget.item.lng = lng;
+        await widget.onSave();
+      }
     } catch (_) {}
 
     if (!mounted) return;
@@ -55,6 +123,9 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
         ))),
       ]),
     )));
+    if (liveMode) {
+      await _startLocationStream();
+    }
   }
 
   Future<void> _fetchLegalCameras() async {
@@ -97,7 +168,13 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
     final dir = await getTemporaryDirectory();
     final file = File('${dir.path}/FamilyR_Acil_Rapor_${widget.item.id}.pdf');
     await file.writeAsBytes(await pdf.save());
-    await Share.shareXFiles([XFile(file.path)], text: 'Family-R Acil Rapor - ${widget.item.name}');
+    SharePlus.instance.share(
+      ShareParams(
+        text: 'Family-R Acil Rapor - ${widget.item.name}',
+        title: 'Family-R Acil Rapor',
+        files: [XFile(file.path)],
+      ),
+    );
   }
 
   void _openItemSettings() {
@@ -139,20 +216,64 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
 
   void _onMenu(int idx) async {
     switch (idx) {
-      case 0: await _openLiveMap(false); break;
-      case 1: await _openLiveMap(true); break;
-      case 2: _showInfo('Rota Geçmişi', 'Son 24 saat:\n• 08:15 Çıkış\n• 08:40 ${widget.item.subtitle}\n• Ort. Hız: 42 km/s'); break;
-      case 3: _showInfo('Güvenli Bölgeler (Geofencing)', 'âœ… Ev Bölgesi (150m) - Bildirim Açık\nâœ… Okul / İş (200m) - Bildirim Açık'); break;
-      case 4: await launchUrl(Uri.parse('https://google.com{widget.item.lat},${widget.item.lng}'), mode: LaunchMode.externalApplication); break;
-      case 5: _showStreamViewer('${widget.item.name} - Canlı Kamera'); break;
-      case 6: await _fetchLegalCameras(); break;
-      case 7: _showStreamViewer('${widget.item.name} - Çoklu Kamera (Grid)'); break;
-      case 8: _showInfo('Çift Yönlü Konuşma', '${widget.item.name} mikrofon/hoparlör hattı aktif.'); break;
-      case 9: setState(() => widget.item.guardMode = !widget.item.guardMode); await widget.onSave(); if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('İzin/Nöbet Modu: ${widget.item.guardMode ? "AKTİF" : "KAPALI"}'))); break;
-      case 10: _showInfo('Sesli Telsiz Odası', 'Tüm aile grubu ortak telsiz kanalında.'); break;
-      case 11: HapticFeedback.heavyImpact(); _showInfo('ðŸš¨ ACİL SOS ALARMI', '${widget.item.name} cihazına sessiz modu delen siren ve 15 sn ortam kaydı komutu gönderildi!'); break;
-      case 12: await _generatePolicePdf(); break;
-      case 13: _showInfo('Kimlik, Sağlık & Kart', '${widget.item.name}\n\n${widget.item.extraInfo.isEmpty ? "Ayarlar (âš™ï¸) kısmından bilgi ekleyin." : widget.item.extraInfo}'); break;
+      case 0:
+        await _openLiveMap(false);
+        break;
+      case 1:
+        await _openLiveMap(true);
+        break;
+      case 2:
+        final history = _routeHistory;
+        final lines = <String>[];
+        for (var i = history.length - 1; i >= 0 && i >= history.length - 20; i--) {
+          final p = history[i];
+          lines.add('${(history.length - i).toString().padLeft(2, '0')}: ${p.latitude.toStringAsFixed(4)}, ${p.longitude.toStringAsFixed(4)}');
+        }
+        final text = lines.isNotEmpty ? lines.join('\n') : 'Rota verisi yok';
+        _showInfo('Rota Geçmişi', text);
+        break;
+      case 3:
+        final zonesText = _safeZoneStatus.keys.map((k) => '$k: ${_safeZoneStatus[k] == true ? "Açık" : "Kapalı"}').join('\n');
+        _showInfo('Güvenli Bölgeler (Geofencing)', zonesText.isEmpty ? 'Bölge kontrolü başlatılmadı' : zonesText);
+        break;
+      case 4:
+        await launchUrl(Uri.parse('https://google.com{widget.item.lat},${widget.item.lng}'), mode: LaunchMode.externalApplication);
+        break;
+      case 5:
+        _showStreamViewer('${widget.item.name} - Canlı Kamera');
+        break;
+      case 6:
+        await _fetchLegalCameras();
+        break;
+      case 7:
+        _showStreamViewer('${widget.item.name} - Çoklu Kamera (Grid)');
+        break;
+      case 8:
+        _showInfo('Çift Yönlü Konuşma', '${widget.item.name} mikrofon/hoparlör hattı aktif.');
+        break;
+      case 9:
+        setState(() => widget.item.guardMode = !widget.item.guardMode);
+        await widget.onSave();
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('İzin/Nöbet Modu: ${widget.item.guardMode ? "AKTİF" : "KAPALI"}')));
+        break;
+      case 10:
+        _showInfo('Sesli Telsiz Odası', 'Tüm aile grubu ortak telsiz kanalında.');
+        break;
+      case 11:
+        HapticFeedback.heavyImpact();
+        final sosSent = await CloudService.sendSOS(widget.item.name);
+        if (sosSent) {
+          _showInfo('🚨 ACİL SOS ALARMI', 'SOS bildirimi aile üyelerine gönderildi!\n${widget.item.name} - Canlı konum paylaşıldı.');
+        } else {
+          _showInfo('⚠️ SOS', 'SOS gönderilemedi. Bağlantıyı kontrol edin.');
+        }
+        break;
+      case 12:
+        await _generatePolicePdf();
+        break;
+      case 13:
+        _showInfo('Kimlik, Sağlık & Kart', '${widget.item.name}\n\n${widget.item.extraInfo.isEmpty ? "Ayarlar (⚙️) kısmından bilgi ekleyin." : widget.item.extraInfo}');
+        break;
     }
   }
 

@@ -1,7 +1,7 @@
 import 'package:media_kit/media_kit.dart';
 import 'cloud_media.dart';
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'models.dart';
 import 'control_panel.dart';
@@ -68,6 +68,7 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
   final _otpCtrl = TextEditingController();
   bool _otpSent = false;
   bool _gdpr = true;
+  String? _lastError;
 
   @override
   Widget build(BuildContext context) {
@@ -91,9 +92,31 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
             label: Text(_otpSent ? 'Doğrula ve Giriş Yap' : 'Hemen Giriş Yap', style: const TextStyle(fontWeight: FontWeight.bold)),
             onPressed: () {
               if (!_gdpr) return;
-              Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const HomeHubScreen()));
+              if (!_otpSent) {
+                // First press: send OTP
+                CloudService.sendOtp(_phoneCtrl.text).then((sent) {
+                  if (sent) {
+                    setState(() => _otpSent = true);
+                  } else {
+                    setState(() => _lastError = 'SMS gönderilemedi. Telefon numarasını kontrol edin.');
+                  }
+                });
+              } else {
+                // Second press: verify OTP
+                CloudService.verifyOtp(_phoneCtrl.text, _otpCtrl.text).then((verified) {
+                  if (verified && context.mounted) {
+                    Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const HomeHubScreen()));
+                  } else {
+                    setState(() => _lastError = 'Doğrulama kodu hatalı veya expired.');
+                  }
+                });
+              }
             },
           ),
+          if (_lastError != null) ...[
+            const SizedBox(height: 8),
+            Text(_lastError!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+          ],
         ])),
       ])),
     );
@@ -112,7 +135,22 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
   List<RegisteredItem> _items = [];
 
   @override
-  void initState() { super.initState(); _load(); }
+  void initState() {
+    super.initState();
+    _load();
+    _initRealtimeSubscriptions();
+  }
+
+  Future<void> _initRealtimeSubscriptions() async {
+    // Start real-time walkie & SOS for the current family
+    final familyCode = await CloudService.ensureFamilyCode();
+    if (familyCode.isNotEmpty) {
+      await CloudService.startWalkieRealtime();
+      await CloudService.startSosRealtime((sender, note) {
+        debugPrint('SOS alert: $note from $sender');
+      });
+    }
+  }
 
   Future<void> _load() async {
     final raw = await _storage.read(key: 'family_r_items');
@@ -138,7 +176,7 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
     showDialog(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
       backgroundColor: const Color(0xFF0E2923), title: const Text('Yeni Kayıt Ekle'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        DropdownButtonFormField<ItemCategory>(value: cat, items: const [
+        DropdownButtonFormField<ItemCategory>(initialValue: cat, items: const [
           DropdownMenuItem(value: ItemCategory.kisi, child: Text('ðŸ‘¤ Kişi')),
           DropdownMenuItem(value: ItemCategory.evIci, child: Text('ðŸ  Ev İçi Kamera')),
           DropdownMenuItem(value: ItemCategory.evKapisi, child: Text('ðŸšª Ev Kapısı')),

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'dart:math';
+import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -9,23 +10,145 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:path_provider/path_provider.dart';
 import 'models.dart';
 
+/// Supabase cloud layer: phone-OTP auth, per-user family codes,
+/// item sync, walkie realtime, SOS alerts.
 class CloudService {
   static const String url = 'https://supabase.co';
-  static const String anonKey = 'sb_publishable_ZuV68jLDhpwRkbnJ2iqD5Q_lxIkmLoO';
+  static const String publishableKey = 'sb_publishable_ZuV68jLDhpwRkbnJ2iqD5Q_lxIkmLoO';
   static bool initialized = false;
+
+  static RealtimeChannel? _walkieChannel;
+  static RealtimeChannel? _sosChannel;
+  static String? _cachedFamilyCode;
 
   static Future<void> init() async {
     if (initialized) return;
     try {
-      await Supabase.initialize(url: url, anonKey: anonKey);
+      await Supabase.initialize(url: url, publishableKey: publishableKey);
       initialized = true;
     } catch (_) {}
   }
 
   static SupabaseClient get client => Supabase.instance.client;
 
-  static Future<void> syncItem(RegisteredItem item, {String familyCode = 'FAM-2026-R'}) async {
+  // ------------------------------------------------------------------
+  // Authentication (Supabase phone OTP)
+  // ------------------------------------------------------------------
+
+  /// Sends a real SMS OTP to [phone] via Supabase Auth.
+  static Future<bool> sendOtp(String phone) async {
+    if (!initialized) return false;
+    try {
+      await client.auth.signInWithOtp(phone: phone);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Verifies the SMS code. Returns true when the session was created.
+  static Future<bool> verifyOtp(String phone, String token) async {
+    if (!initialized) return false;
+    try {
+      final res = await client.auth.verifyOTP(
+        phone: phone,
+        token: token,
+        type: OtpType.sms,
+      );
+      return res.session != null || res.user != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static String? get currentUserId => initialized ? client.auth.currentUser?.id : null;
+  static String? get currentUserPhone => initialized ? client.auth.currentUser?.phone : null;
+
+  static Future<void> signOut() async {
+    _cachedFamilyCode = null;
+    await stopRealtime();
+    if (initialized) {
+      try { await client.auth.signOut(); } catch (_) {}
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Family code: per-user, random, invite-based (replaces FAM-2026-R)
+  // ------------------------------------------------------------------
+
+  static String _randomFamilyCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    final rnd = Random.secure();
+    return List.generate(8, (_) => chars[rnd.nextInt(chars.length)]).join();
+  }
+
+  /// Returns the family code of the logged-in user.
+  /// Creates a fresh random code (role: owner) on first login.
+  static Future<String> ensureFamilyCode() async {
+    final uid = currentUserId;
+    if (uid == null) return '';
+    if (_cachedFamilyCode != null) return _cachedFamilyCode!;
+    try {
+      final rows = await client
+          .from('family_members')
+          .select('family_code')
+          .eq('user_id', uid)
+          .order('joined_at')
+          .limit(1);
+      if (rows.isNotEmpty) {
+        _cachedFamilyCode = rows.first['family_code'] as String?;
+      }
+    } catch (_) {}
+    if (_cachedFamilyCode == null || _cachedFamilyCode!.isEmpty) {
+      final code = _randomFamilyCode();
+      try {
+        await client.from('family_members').insert({
+          'user_id': uid,
+          'family_code': code,
+          'role': 'owner',
+        });
+        _cachedFamilyCode = code;
+      } catch (_) {}
+    }
+    return _cachedFamilyCode ?? '';
+  }
+
+  /// Joins an existing family using an invite code. Returns true on success.
+  static Future<bool> joinFamily(String inviteCode) async {
+    final uid = currentUserId;
+    if (uid == null || inviteCode.trim().isEmpty) return false;
+    final code = inviteCode.trim().toUpperCase();
+    try {
+      await client.from('family_members').insert({
+        'user_id': uid,
+        'family_code': code,
+        'role': 'member',
+      });
+      _cachedFamilyCode = code;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Leaves a family code (removes membership row).
+  static Future<void> leaveFamily(String code) async {
+    final uid = currentUserId;
+    if (uid == null) return;
+    try {
+      await client.from('family_members').delete().eq('user_id', uid).eq('family_code', code);
+      _cachedFamilyCode = null;
+    } catch (_) {}
+  }
+
+  // ------------------------------------------------------------------
+  // Item sync (family_items)
+  // ------------------------------------------------------------------
+
+  static Future<void> syncItem(RegisteredItem item) async {
     if (!initialized) return;
+    final familyCode = await ensureFamilyCode();
+    if (familyCode.isEmpty) return;
     try {
       await client.from('family_items').upsert({
         'id': item.id,
@@ -46,19 +169,21 @@ class CloudService {
     } catch (_) {}
   }
 
-  static Future<List<RegisteredItem>> fetchFamilyItems({String familyCode = 'FAM-2026-R'}) async {
+  static Future<List<RegisteredItem>> fetchFamilyItems() async {
     if (!initialized) return [];
+    final familyCode = await ensureFamilyCode();
+    if (familyCode.isEmpty) return [];
     try {
       final res = await client.from('family_items').select().eq('family_code', familyCode);
       return (res as List).map((j) => RegisteredItem(
-        id: j['id'],
-        name: j['name'],
+        id: (j as Map)['id'].toString(),
+        name: j['name'] ?? '',
         category: ItemCategory.values[j['category'] ?? 0],
         subtitle: j['subtitle'] ?? '',
         status: j['status'] ?? 'Çevrimiçi',
         lat: (j['lat'] as num?)?.toDouble() ?? 50.1109,
         lng: (j['lng'] as num?)?.toDouble() ?? 8.6821,
-        battery: j['battery'] ?? 100,
+        battery: (j['battery'] as num?)?.toInt() ?? 100,
         rtspOrPhone: j['rtsp_or_phone'] ?? '',
         extraInfo: j['extra_info'] ?? '',
         guardMode: j['guard_mode'] ?? false,
@@ -68,8 +193,102 @@ class CloudService {
       return [];
     }
   }
+
+  // ------------------------------------------------------------------
+  // Walkie-talkie realtime (Supabase Realtime -> playBase64)
+  // ------------------------------------------------------------------
+
+  /// Subscribes to inserts on walkie_messages for the current family.
+  /// Incoming audio is played via [WalkieService.playBase64].
+  static Future<void> startWalkieRealtime() async {
+    if (!initialized) return;
+    final familyCode = await ensureFamilyCode();
+    if (familyCode.isEmpty) return;
+    await _stopWalkieChannel();
+    _walkieChannel = client.channel('walkie-$familyCode');
+    _walkieChannel!.onPostgresChanges(
+      event: PostgresChangeEvent.insert,
+      schema: 'public',
+      table: 'walkie_messages',
+      callback: (PostgresChangePayload payload) {
+        final rec = payload.newRecord;
+        final senderId = rec['sender_id'] as String?;
+        // Do not replay our own messages.
+        if (senderId != null && senderId == currentUserId) return;
+        final b64 = rec['audio_base64'] as String?;
+        if (b64 != null && b64.isNotEmpty) {
+          WalkieService.playBase64(b64);
+        }
+      },
+    );
+    _walkieChannel!.subscribe();
+  }
+
+  static Future<void> _stopWalkieChannel() async {
+    if (_walkieChannel != null) {
+      try { await client.removeChannel(_walkieChannel!); } catch (_) {}
+      _walkieChannel = null;
+    }
+  }
+
+  /// Subscribes to SOS alerts for the current family.
+  static Future<void> startSosRealtime(void Function(String sender, String note) onSos) async {
+    if (!initialized) return;
+    final familyCode = await ensureFamilyCode();
+    if (familyCode.isEmpty) return;
+    await _stopSosChannel();
+    _sosChannel = client.channel('sos-$familyCode');
+    _sosChannel!.onPostgresChanges(
+      event: PostgresChangeEvent.insert,
+      schema: 'public',
+      table: 'sos_alerts',
+      callback: (PostgresChangePayload payload) {
+        final rec = payload.newRecord;
+        final senderId = rec['sender_id'] as String?;
+        if (senderId != null && senderId == currentUserId) return;
+        onSos(rec['sender_name'] as String? ?? 'Aile Üyesi', rec['note'] as String? ?? 'SOS');
+      },
+    );
+    _sosChannel!.subscribe();
+  }
+
+  static Future<void> _stopSosChannel() async {
+    if (_sosChannel != null) {
+      try { await client.removeChannel(_sosChannel!); } catch (_) {}
+      _sosChannel = null;
+    }
+  }
+
+  static Future<void> stopRealtime() async {
+    await _stopWalkieChannel();
+    await _stopSosChannel();
+  }
+
+  // ------------------------------------------------------------------
+  // SOS
+  // ------------------------------------------------------------------
+
+  /// Sends a real SOS alert to the whole family (insert into sos_alerts,
+  /// delivered to other members through Supabase Realtime).
+  static Future<bool> sendSOS(String senderName, {String note = 'ACİL DURUM! Yardım gerekiyor!'}) async {
+    if (!initialized) return false;
+    final familyCode = await ensureFamilyCode();
+    if (familyCode.isEmpty) return false;
+    try {
+      await client.from('sos_alerts').insert({
+        'family_code': familyCode,
+        'sender_id': currentUserId,
+        'sender_name': senderName,
+        'note': note,
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 }
 
+/// Walkie-talkie: record, send (base64 in walkie_messages) and play.
 class WalkieService {
   static final AudioRecorder _recorder = AudioRecorder();
   static final AudioPlayer _player = AudioPlayer();
@@ -85,21 +304,24 @@ class WalkieService {
     } catch (_) {}
   }
 
-  static Future<void> stopAndSend(String senderName, String targetId, {String familyCode = 'FAM-2026-R'}) async {
+  static Future<void> stopAndSend(String senderName, String targetId) async {
     try {
       final path = await _recorder.stop();
-      if (path != null && File(path).existsSync()) {
-        final bytes = await File(path).readAsBytes();
-        final b64 = base64Encode(bytes);
-        if (CloudService.initialized) {
-          await CloudService.client.from('walkie_messages').insert({
-            'family_code': familyCode,
-            'sender_name': senderName,
-            'target_id': targetId,
-            'audio_base64': b64,
-          });
-        }
-      }
+      if (path == null) return;
+      final file = File(path);
+      if (!(await file.exists())) return;
+      final bytes = await file.readAsBytes();
+      final b64 = base64Encode(bytes);
+      if (!CloudService.initialized) return;
+      final familyCode = await CloudService.ensureFamilyCode();
+      if (familyCode.isEmpty) return;
+      await CloudService.client.from('walkie_messages').insert({
+        'family_code': familyCode,
+        'sender_id': CloudService.currentUserId,
+        'sender_name': senderName,
+        'target_id': targetId,
+        'audio_base64': b64,
+      });
     } catch (_) {}
   }
 
@@ -113,6 +335,7 @@ class WalkieService {
   }
 }
 
+/// Live camera player (unchanged behavior)
 class LiveCameraPlayerScreen extends StatefulWidget {
   final String title;
   final String streamUrl;
