@@ -36,12 +36,12 @@ class GlobalCameraRadarService {
     return 12742000 * asin(sqrt(a));
   }
 
-  static Future<List<DetectedCamera>> scanNearbyCameras(double lat, double lng, {int radiusMeters = 1500}) async {
+  static Future<List<DetectedCamera>> scanNearbyCameras(double lat, double lng, {int radiusMeters = 3000}) async {
     final List<DetectedCamera> results = [];
     try {
-      final query = '[out:json][timeout:12];(node["man_made"="surveillance"](around:$radiusMeters,$lat,$lng);node["highway"="speed_camera"](around:$radiusMeters,$lat,$lng););out body;';
+      final query = '[out:json][timeout:12];(nwr["man_made"="surveillance"](around:$radiusMeters,$lat,$lng);nwr["highway"="speed_camera"](around:$radiusMeters,$lat,$lng););out center;';
       final res = await http.post(
-        Uri.parse('https://overpass-api.de'),
+        Uri.parse('https://overpass-api.de/api/interpreter'),
         body: {'data': query},
       ).timeout(const Duration(seconds: 12));
 
@@ -49,8 +49,8 @@ class GlobalCameraRadarService {
         final data = jsonDecode(utf8.decode(res.bodyBytes));
         final elements = (data['elements'] as List?) ?? [];
         for (var el in elements) {
-          final cLat = (el['lat'] as num?)?.toDouble();
-          final cLng = (el['lon'] as num?)?.toDouble();
+          final cLat = (el['lat'] as num?)?.toDouble() ?? (el['center']?['lat'] as num?)?.toDouble();
+          final cLng = (el['lon'] as num?)?.toDouble() ?? (el['center']?['lon'] as num?)?.toDouble();
           if (cLat == null || cLng == null) continue;
           final tags = (el['tags'] as Map<String, dynamic>?) ?? {};
           final dist = _calcDistance(lat, lng, cLat, cLng);
@@ -124,7 +124,7 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
   Widget build(BuildContext context) {
     return BgScaffold(
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
+        backgroundColor: Colors.transparent, foregroundColor: Colors.white,
         title: Text('${widget.item.name} - Küresel Kamera Radarı'),
         actions: [IconButton(icon: const Icon(Icons.refresh), onPressed: _runScan)],
       ),
@@ -144,7 +144,7 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
                     child: FlutterMap(
                       options: MapOptions(initialCenter: LatLng(_lat, _lng), initialZoom: 14.5),
                       children: [
-                        TileLayer(urlTemplate: 'https://openstreetmap.org{z}/{x}/{y}.png', userAgentPackageName: 'com.familyr.family_r'),
+                        TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.familyr.family_r'),
                         MarkerLayer(markers: [
                           Marker(point: LatLng(_lat, _lng), width: 50, height: 50, child: const Icon(Icons.person_pin_circle, color: Colors.redAccent, size: 44)),
                           ..._cameras.take(30).map((c) => Marker(
@@ -164,14 +164,14 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
                 child: glassCard(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                    Text('1.5 km Çevrede Bulunan: ${_cameras.length} Kamera', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4ADE80))),
+                    Expanded(child: Text('3 km Çevrede: ${_cameras.length} Kamera', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4ADE80)))),
                     Text('${_lat.toStringAsFixed(4)}, ${_lng.toStringAsFixed(4)}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
                   ]),
                 ),
               ),
               Expanded(
                 child: _cameras.isEmpty
-                    ? const Center(child: Text('Bu koordinatın 1.5 km çevresinde kayıtlı açık kamera bulunamadı.'))
+                    ? const Center(child: Text('Bu koordinatın 3 km çevresinde kayıtlı açık kamera bulunamadı.'))
                     : ListView.builder(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         itemCount: _cameras.length,
