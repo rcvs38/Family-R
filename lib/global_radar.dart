@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -36,21 +36,19 @@ class GlobalCameraRadarService {
     return 12742000 * asin(sqrt(a));
   }
 
-        static Future<List<DetectedCamera>> scanNearbyCameras(double lat, double lng, {int radiusMeters = 50000}) async {
+          static Future<List<DetectedCamera>> scanNearbyCameras(double lat, double lng, {int radiusMeters = 15000}) async {
     final List<DetectedCamera> results = [];
-    final ep1 = 'https://overpass-api.' + 'de/api/interpreter';
-    final ep2 = 'https://overpass.kumi.' + 'systems/api/interpreter';
-    final query = '[out:json][timeout:12];(node["man_made"="surveillance"](around:$radiusMeters,$lat,$lng);node["highway"="speed_camera"](around:$radiusMeters,$lat,$lng););out body 120;';
+    final q = '[out:json][timeout:10];(node["man_made"="surveillance"](around:$radiusMeters,$lat,$lng);node["highway"="speed_camera"](around:$radiusMeters,$lat,$lng););out body 100;';
+    final encoded = Uri.encodeComponent(q);
+    final urls = [
+      Uri.parse('https://overpass-api.' + 'de/api/interpreter?data=$encoded'),
+      Uri.parse('https://overpass.kumi.' + 'systems/api/interpreter?data=$encoded'),
+    ];
 
-    for (final ep in [ep1, ep2]) {
+    for (final uri in urls) {
       if (results.isNotEmpty) break;
       try {
-        final res = await http.post(
-          Uri.parse(ep),
-          headers: {'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'FamilyR/3.5'},
-          body: 'data=${Uri.encodeComponent(query)}',
-        ).timeout(const Duration(seconds: 12));
-
+        final res = await http.get(uri).timeout(const Duration(seconds: 10));
         if (res.statusCode == 200) {
           final data = jsonDecode(utf8.decode(res.bodyBytes));
           final elements = (data['elements'] as List?) ?? [];
@@ -60,8 +58,8 @@ class GlobalCameraRadarService {
             if (cLat == null || cLng == null) continue;
             final tags = (el['tags'] as Map<String, dynamic>?) ?? {};
             final dist = _calcDistance(lat, lng, cLat, cLng);
-            final name = tags['name'] ?? tags['operator'] ?? (tags['highway'] == 'speed_camera' ? 'Trafik & Hız Kamerası' : 'Belediye / Çevre Güvenlik Kamerası');
-            final camType = tags['surveillance:type'] ?? tags['surveillance'] ?? 'Dış Mekan Kamerası';
+            final name = tags['name'] ?? tags['operator'] ?? (tags['highway'] == 'speed_camera' ? 'Trafik & HÄ±z KamerasÄ±' : 'Belediye / Ã‡evre GÃ¼venlik KamerasÄ±');
+            final camType = tags['surveillance:type'] ?? tags['surveillance'] ?? 'DÄ±ÅŸ Mekan KamerasÄ±';
             final url = tags['contact:webcam'] ?? tags['url'] ?? tags['website'];
 
             results.add(DetectedCamera(
@@ -119,7 +117,7 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
       await widget.onSave();
     } catch (_) {}
 
-    final list = await GlobalCameraRadarService.scanNearbyCameras(_lat, _lng, radiusMeters: 50000);
+    final list = await GlobalCameraRadarService.scanNearbyCameras(_lat, _lng, radiusMeters: 15000);
     if (!mounted) return;
     setState(() {
       _cameras = list;
@@ -132,14 +130,14 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
     return BgScaffold(
       appBar: AppBar(
         backgroundColor: Colors.transparent, foregroundColor: Colors.white,
-        title: Text('${widget.item.name} - Küresel Kamera Radarı'),
+        title: Text('${widget.item.name} - KÃ¼resel Kamera RadarÄ±'),
         actions: [IconButton(icon: const Icon(Icons.refresh), onPressed: _runScan)],
       ),
       child: _loading
           ? const Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
               CircularProgressIndicator(color: Color(0xFF2AA8A8)),
               SizedBox(height: 12),
-              Text('Dünya genelindeki açık harita ve trafik kameraları taranıyor...'),
+              Text('DÃ¼nya genelindeki aÃ§Ä±k harita ve trafik kameralarÄ± taranÄ±yor...'),
             ]))
           : Column(children: [
               SizedBox(
@@ -149,7 +147,7 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(16),
                     child: FlutterMap(
-                      options: MapOptions(initialCenter: LatLng(_lat, _lng), initialZoom: 10.2),
+                      options: MapOptions(initialCenter: LatLng(_lat, _lng), initialZoom: 12.0),
                       children: [
                         TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.familyr.family_r'),
                         MarkerLayer(markers: [
@@ -171,14 +169,14 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
                 child: glassCard(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                    Expanded(child: Text('50 km Çevrede: ${_cameras.length} Kamera', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4ADE80)))),
+                    Expanded(child: Text('15 km Ã‡evrede: ${_cameras.length} Kamera', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4ADE80)))),
                     Text('${_lat.toStringAsFixed(4)}, ${_lng.toStringAsFixed(4)}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
                   ]),
                 ),
               ),
               Expanded(
                 child: _cameras.isEmpty
-                    ? const Center(child: Text('Bu koordinatın 50 km çevresinde kayıtlı açık kamera bulunamadı.'))
+                    ? const Center(child: Text('Bu koordinatÄ±n 15 km Ã§evresinde kayÄ±tlÄ± aÃ§Ä±k kamera bulunamadÄ±.'))
                     : ListView.builder(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         itemCount: _cameras.length,
@@ -194,7 +192,7 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
                                 const SizedBox(width: 10),
                                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                   Text(c.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                                  Text('Mesafe: ${c.distanceMeters.toInt()} m • Tür: ${c.type}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                                  Text('Mesafe: ${c.distanceMeters.toInt()} m â€¢ TÃ¼r: ${c.type}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
                                   Text('GPS: ${c.lat.toStringAsFixed(5)}, ${c.lng.toStringAsFixed(5)}', style: const TextStyle(fontSize: 11, color: Colors.white54)),
                                 ])),
                                 ElevatedButton(
@@ -207,7 +205,7 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
                                       ),
                                     ));
                                   },
-                                  child: Text(hasLive ? 'Canlı İzle' : 'Konum/Yayın'),
+                                  child: Text(hasLive ? 'CanlÄ± Ä°zle' : 'Konum/YayÄ±n'),
                                 ),
                               ]),
                             ),
