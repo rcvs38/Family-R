@@ -6,11 +6,12 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'cloud_media.dart';
+import 'localization.dart';
 import 'models.dart';
 import 'security_shield.dart';
 
 /// Current application version. Must match `pubspec.yaml` version name.
-const String kAppVersion = '7.0.0';
+const String kAppVersion = '8.0.0';
 
 class AppConfig {
   final bool forceUpdate;
@@ -32,7 +33,7 @@ class AppConfig {
     final force = rawForce == true || rawForce?.toString().toLowerCase() == 'true';
     return AppConfig(
       forceUpdate: force,
-      minRequiredVersion: (row['min_required_version'] ?? '7.0.0').toString().trim(),
+      minRequiredVersion: (row['min_required_version'] ?? '8.0.0').toString().trim(),
       updateNote: (row['update_note'] ?? '').toString(),
       apkUrl: (row['apk_url'] ?? '').toString().trim(),
       updatedAt: (row['updated_at'] ?? '').toString(),
@@ -174,23 +175,40 @@ class AdminUpdateService {
 class AdminPinService {
   static const FlutterSecureStorage _storage = FlutterSecureStorage();
   static const String _pinKey = 'family_r_admin_pin';
-  static const String defaultPin = '1453';
+  static const String defaultPin = '1001';
+  static const String _legacyDefaultPin = '1453';
 
   static Future<String> getPin() async {
     try {
       final stored = await _storage.read(key: _pinKey);
-      if (stored != null && stored.trim().isNotEmpty) return stored.trim();
+      if (stored != null && stored.trim().isNotEmpty) {
+        final pin = stored.trim();
+        // Migrate the previous default PIN to the new default (1001).
+        if (pin == _legacyDefaultPin) {
+          try {
+            await _storage.write(key: _pinKey, value: defaultPin);
+          } catch (_) {}
+          return defaultPin;
+        }
+        return pin;
+      }
+    } catch (_) {}
+    try {
+      await _storage.write(key: _pinKey, value: defaultPin);
     } catch (_) {}
     return defaultPin;
   }
 
   static Future<void> setPin(String pin) async {
-    await _storage.write(key: _pinKey, value: pin.trim());
+    final cleaned = pin.trim();
+    await _storage.write(key: _pinKey, value: cleaned);
   }
 
   static Future<bool> verify(String input) async {
     final pin = await getPin();
-    return input.trim() == pin;
+    final candidate = input.trim();
+    if (candidate.isEmpty) return false;
+    return candidate == pin;
   }
 }
 
@@ -349,7 +367,7 @@ class ForceUpdateGate extends StatelessWidget {
   }
 }
 
-/// Prompts for the admin PIN (default 1453) and opens the control center.
+/// Prompts for the admin PIN (default 1001) and opens the control center.
 Future<void> openAdminControlCenter(BuildContext context) async {
   final ctrl = TextEditingController();
   String? error;
@@ -427,15 +445,19 @@ class AdminControlCenterScreen extends StatefulWidget {
 }
 
 class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
-  final TextEditingController _versionCtrl = TextEditingController(text: '7.1.0');
+  final TextEditingController _versionCtrl = TextEditingController(text: '8.1.0');
   final TextEditingController _noteCtrl = TextEditingController();
   final TextEditingController _urlCtrl = TextEditingController(text: 'https://github.com');
   final TextEditingController _broadcastCtrl = TextEditingController();
+  final TextEditingController _currentPinCtrl = TextEditingController();
+  final TextEditingController _newPinCtrl = TextEditingController();
+  final TextEditingController _confirmPinCtrl = TextEditingController();
   bool _forceUpdate = false;
   bool _publishing = false;
   bool _loadingConfig = true;
   bool _loadingItems = true;
   bool _sendingBroadcast = false;
+  bool _changingPin = false;
   List<RegisteredItem> _items = [];
 
   @override
@@ -451,6 +473,9 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
     _noteCtrl.dispose();
     _urlCtrl.dispose();
     _broadcastCtrl.dispose();
+    _currentPinCtrl.dispose();
+    _newPinCtrl.dispose();
+    _confirmPinCtrl.dispose();
     super.dispose();
   }
 
@@ -459,7 +484,7 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
     if (!mounted) return;
     final cfg = AdminUpdateService.configNotifier.value;
     if (cfg != null) {
-      _versionCtrl.text = cfg.minRequiredVersion.isNotEmpty ? cfg.minRequiredVersion : '7.1.0';
+      _versionCtrl.text = cfg.minRequiredVersion.isNotEmpty ? cfg.minRequiredVersion : '8.1.0';
       _noteCtrl.text = cfg.updateNote;
       _urlCtrl.text = cfg.apkUrl.isNotEmpty ? cfg.apkUrl : 'https://github.com';
       _forceUpdate = cfg.forceUpdate;
@@ -560,7 +585,37 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
     }
   }
 
+  Future<void> _saveAdminPin() async {
+    if (_changingPin) return;
+    final l = AppLocalizations.of(context);
+    final current = _currentPinCtrl.text.trim();
+    final next = _newPinCtrl.text.trim();
+    final confirm = _confirmPinCtrl.text.trim();
+    if (!await AdminPinService.verify(current)) {
+      _snack(l.t('admin_pin_wrong_current'));
+      return;
+    }
+    if (!RegExp(r'^\d{4,8}$').hasMatch(next)) {
+      _snack(l.t('admin_pin_invalid_format'));
+      return;
+    }
+    if (next != confirm) {
+      _snack(l.t('admin_pin_mismatch'));
+      return;
+    }
+    setState(() => _changingPin = true);
+    await AdminPinService.setPin(next);
+    if (!mounted) return;
+    _currentPinCtrl.clear();
+    _newPinCtrl.clear();
+    _confirmPinCtrl.clear();
+    setState(() => _changingPin = false);
+    _snack(l.t('admin_pin_saved'));
+  }
+
   Future<void> _changeAdminPin() async {
+    final l = AppLocalizations.of(context);
+    final currentCtrl = TextEditingController();
     final newCtrl = TextEditingController();
     final confirmCtrl = TextEditingController();
     String? error;
@@ -569,53 +624,66 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialog) => AlertDialog(
           backgroundColor: const Color(0xFF0E2923),
-          title: const Text('Yönetici PİN Kodunu Değiştir', style: TextStyle(fontSize: 16, color: Color(0xFF4ADE80))),
+          title: Text(l.t('admin_pin_change_title'), style: const TextStyle(fontSize: 16, color: Color(0xFF4ADE80))),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              TextField(
+                controller: currentCtrl,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                maxLength: 8,
+                decoration: InputDecoration(labelText: l.t('admin_pin_current_label'), counterText: ''),
+              ),
               TextField(
                 controller: newCtrl,
                 obscureText: true,
                 keyboardType: TextInputType.number,
                 maxLength: 8,
-                decoration: const InputDecoration(labelText: 'Yeni PİN Kodu (4-8 hane)', counterText: ''),
+                decoration: InputDecoration(labelText: l.t('admin_pin_new_label'), counterText: ''),
               ),
               TextField(
                 controller: confirmCtrl,
                 obscureText: true,
                 keyboardType: TextInputType.number,
                 maxLength: 8,
-                decoration: InputDecoration(labelText: 'Yeni PİN Tekrar', counterText: '', errorText: error),
+                decoration: InputDecoration(labelText: l.t('admin_pin_confirm_label'), counterText: '', errorText: error),
               ),
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('İptal')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l.t('generic_cancel'))),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2AA8A8), foregroundColor: Colors.black),
               onPressed: () async {
+                final current = currentCtrl.text.trim();
                 final p1 = newCtrl.text.trim();
                 final p2 = confirmCtrl.text.trim();
-                if (p1.length < 4 || p1.length > 8 || !RegExp(r'^\d+$').hasMatch(p1)) {
-                  setDialog(() => error = 'PİN 4-8 haneli sayı olmalı.');
+                if (!await AdminPinService.verify(current)) {
+                  setDialog(() => error = l.t('admin_pin_wrong_current'));
+                  return;
+                }
+                if (!RegExp(r'^\d{4,8}$').hasMatch(p1)) {
+                  setDialog(() => error = l.t('admin_pin_invalid_format'));
                   return;
                 }
                 if (p1 != p2) {
-                  setDialog(() => error = 'PİN kodları eşleşmiyor.');
+                  setDialog(() => error = l.t('admin_pin_mismatch'));
                   return;
                 }
                 await AdminPinService.setPin(p1);
                 if (ctx.mounted) Navigator.pop(ctx, true);
               },
-              child: const Text('Kaydet'),
+              child: Text(l.t('generic_save')),
             ),
           ],
         ),
       ),
     );
+    currentCtrl.dispose();
     newCtrl.dispose();
     confirmCtrl.dispose();
-    if (changed == true) _snack('Yönetici PİN kodu güncellendi.');
+    if (changed == true) _snack(l.t('admin_pin_saved'));
   }
 
   Widget _sectionHeader(IconData icon, String title, {Color color = const Color(0xFF4ADE80)}) {
@@ -654,13 +722,79 @@ class _AdminControlCenterScreenState extends State<AdminControlCenterScreen> {
         padding: const EdgeInsets.all(12),
         children: [
           glassCard(
+            borderColor: const Color(0xFF4ADE80),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _sectionHeader(Icons.password, AppLocalizations.of(context).t('admin_pin_change_title')),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _currentPinCtrl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  maxLength: 8,
+                  decoration: InputDecoration(
+                    labelText: AppLocalizations.of(context).t('admin_pin_current_label'),
+                    prefixIcon: const Icon(Icons.lock),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                    counterText: '',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _newPinCtrl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  maxLength: 8,
+                  decoration: InputDecoration(
+                    labelText: AppLocalizations.of(context).t('admin_pin_new_label'),
+                    prefixIcon: const Icon(Icons.password),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                    counterText: '',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _confirmPinCtrl,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  maxLength: 8,
+                  decoration: InputDecoration(
+                    labelText: AppLocalizations.of(context).t('admin_pin_confirm_label'),
+                    prefixIcon: const Icon(Icons.verified_user),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                    counterText: '',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF4ADE80),
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: _changingPin ? null : _saveAdminPin,
+                  icon: const Icon(Icons.save),
+                  label: Text(
+                    AppLocalizations.of(context).t('generic_save'),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          glassCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _sectionHeader(Icons.system_update, 'Zorunlu Güncelleme Yönetimi'),
                 const SizedBox(height: 6),
                 Text(
-                  'Mevcut uygulama sürümü: $kAppVersion • Hedef sürüm daha yüksek olmalıdır (örn. 7.1.0).',
+                  'Mevcut uygulama sürümü: $kAppVersion • Hedef sürüm daha yüksek olmalıdır (örn. 8.1.0).',
                   style: const TextStyle(fontSize: 11, color: Colors.white70),
                 ),
                 const SizedBox(height: 10),

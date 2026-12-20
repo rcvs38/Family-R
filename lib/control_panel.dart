@@ -2,6 +2,7 @@ import 'global_radar.dart';
 import 'cloud_media.dart';
 import 'remote_device_center.dart';
 import 'evidence_storage.dart';
+import 'offline_map_cache.dart';
 import 'security_shield.dart';
 import 'dart:async';
 import 'dart:io';
@@ -27,11 +28,13 @@ class Universal14ControlPanel extends StatefulWidget {
   final RegisteredItem item;
   final Future<void> Function() onSave;
   final Future<void> Function(RegisteredItem item)? onAddItem;
+  final Future<bool> Function()? onDelete;
   const Universal14ControlPanel({
     super.key,
     required this.item,
     required this.onSave,
     this.onAddItem,
+    this.onDelete,
   });
 
   @override
@@ -215,7 +218,7 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
         Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(16), child: FlutterMap(
           options: MapOptions(initialCenter: LatLng(lat, lng), initialZoom: 15),
           children: [
-            TileLayer(urlTemplate: _osmTileUrl, userAgentPackageName: 'com.familyr.family_r'),
+            TileLayer(urlTemplate: _osmTileUrl, userAgentPackageName: 'com.familyr.family_r', tileProvider: OfflineMapTileProvider()),
             MarkerLayer(markers: [Marker(point: LatLng(lat, lng), width: 60, height: 60, child: const Icon(Icons.location_on, color: Colors.redAccent, size: 46))]),
           ],
         ))),
@@ -318,6 +321,30 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
             },
             child: const Text('Ayarları Kaydet', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
+          if (widget.onDelete != null) ...[
+            const SizedBox(height: 16),
+            const Divider(color: Colors.white24),
+            const SizedBox(height: 8),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.redAccent,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: () async {
+                final deleted = await widget.onDelete!.call();
+                if (!deleted) return;
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) Navigator.pop(context);
+              },
+              icon: const Icon(Icons.delete_forever),
+              label: const Text(
+                'Bu Kaydı Kalıcı Olarak Sil',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
         ])),
       ),
     ));
@@ -390,7 +417,23 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
       case 13:
         await _openIdentityCard();
         break;
+      case 15:
+        await _openEmergencyHealthCard();
+        break;
     }
+  }
+
+  Future<void> _openEmergencyHealthCard() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => EmergencyHealthCardScreen(
+          profile: widget.item,
+          country: emergencyCountries.first,
+          initialLanguage: 'tr',
+        ),
+      ),
+    );
   }
 
   @override
@@ -401,6 +444,7 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
       (Icons.traffic, '7. Yakın Kameralar'), (Icons.grid_view, '8. Çoklu Kamera'), (Icons.record_voice_over, '9. Çift Yönlü Konuş'),
       (Icons.flight_takeoff, '10. İzin/Nöbet Modu'), (Icons.settings_voice, '11. Telsiz Odası'), (Icons.warning_amber, '12. Acil SOS Alarm'),
       (Icons.picture_as_pdf, '13. Polis Raporu'), (Icons.badge, '14. Kimlik & Kart'),
+      (Icons.health_and_safety, '15. Acil Sağlık Kartı'),
     ];
     return BgScaffold(
       appBar: AppBar(
@@ -511,6 +555,8 @@ class _IdentityCardScreenState extends State<IdentityCardScreen> {
     'Araç Plakası / Sigorta Bilgisi', 'Araç Plakası/Sigorta', 'Plaka', 'Sigorta',
     'Acil İletişim No', 'Komşu Acil', 'Acil İletişim',
     'Kamera RTSP Linki', 'Kamera RTSP / WebRTC Linki',
+    'Doğum Tarihi', 'Uyrukluk', 'Engelli Durumu',
+    'Fiziksel Ölçümler', 'Sağlık Sigortası', 'Konuşulan Diller',
   };
 
   late final TextEditingController _nameCtrl;
@@ -529,6 +575,12 @@ class _IdentityCardScreenState extends State<IdentityCardScreen> {
   late final TextEditingController _teacherPhoneCtrl;
   late final TextEditingController _plateCtrl;
   late final TextEditingController _rtspCtrl;
+  late final TextEditingController _birthCtrl;
+  late final TextEditingController _nationalityCtrl;
+  late final TextEditingController _disabilityCtrl;
+  late final TextEditingController _measurementsCtrl;
+  late final TextEditingController _insuranceCtrl;
+  late final TextEditingController _languagesCtrl;
   late final Map<String, String> _otherInfo;
   final List<String> _documents = [];
   double? _homeLat;
@@ -572,6 +624,13 @@ class _IdentityCardScreenState extends State<IdentityCardScreen> {
     final rtsp = _pickInfo(info, const ['Kamera RTSP / WebRTC Linki', 'Kamera RTSP Linki']);
     _rtspCtrl = TextEditingController(text: rtsp.isNotEmpty ? rtsp : widget.item.rtspOrPhone);
 
+    _birthCtrl = TextEditingController(text: _pickInfo(info, const ['Doğum Tarihi']));
+    _nationalityCtrl = TextEditingController(text: _pickInfo(info, const ['Uyrukluk']));
+    _disabilityCtrl = TextEditingController(text: _pickInfo(info, const ['Engelli Durumu']));
+    _measurementsCtrl = TextEditingController(text: _pickInfo(info, const ['Fiziksel Ölçümler']));
+    _insuranceCtrl = TextEditingController(text: _pickInfo(info, const ['Sağlık Sigortası']));
+    _languagesCtrl = TextEditingController(text: _pickInfo(info, const ['Konuşulan Diller']));
+
     _homeLat = double.tryParse(info['Ev Enlem'] ?? '');
     _homeLng = double.tryParse(info['Ev Boylam'] ?? '');
 
@@ -608,6 +667,12 @@ class _IdentityCardScreenState extends State<IdentityCardScreen> {
     fill(_teacherPhoneCtrl, const ['Öğretmen Telefonu']);
     fill(_plateCtrl, const ['Araç Plakası / Sigorta Bilgisi']);
     fill(_rtspCtrl, const ['Kamera RTSP / WebRTC Linki', 'Kamera RTSP Linki']);
+    fill(_birthCtrl, const ['Doğum Tarihi']);
+    fill(_nationalityCtrl, const ['Uyrukluk']);
+    fill(_disabilityCtrl, const ['Engelli Durumu']);
+    fill(_measurementsCtrl, const ['Fiziksel Ölçümler']);
+    fill(_insuranceCtrl, const ['Sağlık Sigortası']);
+    fill(_languagesCtrl, const ['Konuşulan Diller']);
     _homeLat ??= double.tryParse(stored['Ev Enlem'] ?? '');
     _homeLng ??= double.tryParse(stored['Ev Boylam'] ?? '');
     if (_documents.isEmpty) {
@@ -638,6 +703,12 @@ class _IdentityCardScreenState extends State<IdentityCardScreen> {
     _teacherPhoneCtrl.dispose();
     _plateCtrl.dispose();
     _rtspCtrl.dispose();
+    _birthCtrl.dispose();
+    _nationalityCtrl.dispose();
+    _disabilityCtrl.dispose();
+    _measurementsCtrl.dispose();
+    _insuranceCtrl.dispose();
+    _languagesCtrl.dispose();
     super.dispose();
   }
 
@@ -668,6 +739,12 @@ class _IdentityCardScreenState extends State<IdentityCardScreen> {
     put('Öğretmen Telefonu', _teacherPhoneCtrl.text);
     put('Araç Plakası / Sigorta Bilgisi', _plateCtrl.text);
     put('Kamera RTSP / WebRTC Linki', _rtspCtrl.text);
+    put('Doğum Tarihi', _birthCtrl.text);
+    put('Uyrukluk', _nationalityCtrl.text);
+    put('Engelli Durumu', _disabilityCtrl.text);
+    put('Fiziksel Ölçümler', _measurementsCtrl.text);
+    put('Sağlık Sigortası', _insuranceCtrl.text);
+    put('Konuşulan Diller', _languagesCtrl.text);
     for (var i = 0; i < _documents.length; i++) {
       entries['Belge ${i + 1}'] = _documents[i];
     }
@@ -910,6 +987,18 @@ class _IdentityCardScreenState extends State<IdentityCardScreen> {
                       maxLines: 3,
                       decoration: _decoration('Alerji / Kronik Hastalık / İlaçlar', Icons.medication),
                     ),
+                    const SizedBox(height: 12),
+                    TextField(controller: _birthCtrl, decoration: _decoration('Doğum Tarihi', Icons.cake)),
+                    const SizedBox(height: 12),
+                    TextField(controller: _nationalityCtrl, decoration: _decoration('Uyrukluk', Icons.public)),
+                    const SizedBox(height: 12),
+                    TextField(controller: _disabilityCtrl, decoration: _decoration('Engelli Durumu', Icons.accessibility_new)),
+                    const SizedBox(height: 12),
+                    TextField(controller: _measurementsCtrl, decoration: _decoration('Fiziksel Ölçümler (Boy / Kilogram)', Icons.fitness_center)),
+                    const SizedBox(height: 12),
+                    TextField(controller: _insuranceCtrl, decoration: _decoration('Sağlık Sigortası / Polise No', Icons.health_and_safety)),
+                    const SizedBox(height: 12),
+                    TextField(controller: _languagesCtrl, decoration: _decoration('Konuşulan Diller', Icons.translate)),
                     const SizedBox(height: 16),
 
                     _groupTitle('Ev Adresi & GPS Konumu'),

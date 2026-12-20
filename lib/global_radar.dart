@@ -12,6 +12,7 @@ import 'package:sensors_plus/sensors_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'models.dart';
 import 'cloud_media.dart';
+import 'offline_map_cache.dart';
 
 class DetectedCamera {
   final String id, title, type;
@@ -367,7 +368,7 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
       ),
       child: _loading ? const Center(child: CircularProgressIndicator(color: Color(0xFF2AA8A8))) : Column(children: [
         SizedBox(height: 210, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: ClipRRect(borderRadius: BorderRadius.circular(16), child: FlutterMap(options: MapOptions(initialCenter: LatLng(_lat, _lng), initialZoom: 12), children: [
-          TileLayer(urlTemplate: tile, userAgentPackageName: 'com.familyr.family_r'),
+          TileLayer(urlTemplate: tile, userAgentPackageName: 'com.familyr.family_r', tileProvider: OfflineMapTileProvider()),
           MarkerLayer(markers: [Marker(point: LatLng(_lat, _lng), width: 46, height: 46, child: const Icon(Icons.person_pin_circle, color: Colors.redAccent, size: 42)), ..._cams.take(60).map((c) => Marker(point: LatLng(c.lat, c.lng), width: 32, height: 32, child: const Icon(Icons.videocam, color: Color(0xFF4ADE80), size: 26)))]),
         ])))),
         Padding(padding: const EdgeInsets.all(10), child: glassCard(child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Expanded(child: Text('15 km Çevrede: ${_cams.length} Kamera', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4ADE80)))), Text('${_lat.toStringAsFixed(4)}, ${_lng.toStringAsFixed(4)}', style: const TextStyle(fontSize: 12))]))),

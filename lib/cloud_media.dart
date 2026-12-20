@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -16,6 +17,7 @@ import 'package:path_provider/path_provider.dart';
 import 'evidence_storage.dart';
 import 'localization.dart';
 import 'models.dart';
+import 'phone_camera_view.dart';
 
 /// A remote device command delivered through the family SOS channel.
 class DeviceCommand {
@@ -48,6 +50,24 @@ class CloudService {
   static RealtimeChannel? _walkieChannel;
   static RealtimeChannel? _sosChannel;
   static String? _cachedFamilyCode;
+  static const String _familyCodeStorageKey = 'family_r_family_code';
+
+  /// Live position stream (Geolocator) for offline queuing & sync.
+  static StreamSubscription<Position>? _positionStreamSub;
+  static List<Position> _pendingGPSPositions = [];
+  static Timer? _gpsSyncTimer;
+
+  static Future<void> applyRestoredFamilyCode(String code) async {
+    final cleaned = code.trim();
+    _cachedFamilyCode = cleaned.isEmpty ? null : cleaned;
+    try {
+      if (cleaned.isEmpty) {
+        await _secureStorage.delete(key: _familyCodeStorageKey);
+      } else {
+        await _secureStorage.write(key: _familyCodeStorageKey, value: cleaned);
+      }
+    } catch (_) {}
+  }
 
   static Future<void> init() async {
     if (initialized) return;
@@ -96,6 +116,15 @@ class CloudService {
     } catch (_) {
       return null;
     }
+  }
+
+  static Future<void> deleteIdentitySecure(String itemId) async {
+    try {
+      await _secureStorage.delete(key: 'family_r_identity_$itemId');
+    } catch (_) {}
+    try {
+      await _secureStorage.delete(key: 'family_r_track_$itemId');
+    } catch (_) {}
   }
 
   // ------------------------------------------------------------------
@@ -153,7 +182,17 @@ class CloudService {
   /// Creates a fresh random code (role: owner) on first login.
   static Future<String> ensureFamilyCode() async {
     final uid = currentUserId;
-    if (uid == null) return '';
+    if (uid == null) {
+      if (_cachedFamilyCode != null) return _cachedFamilyCode!;
+      try {
+        final stored = await _secureStorage.read(key: _familyCodeStorageKey);
+        if (stored != null && stored.trim().isNotEmpty) {
+          _cachedFamilyCode = stored.trim();
+          return _cachedFamilyCode!;
+        }
+      } catch (_) {}
+      return '';
+    }
     if (_cachedFamilyCode != null) return _cachedFamilyCode!;
     try {
       final rows = await client
@@ -167,6 +206,15 @@ class CloudService {
       }
     } catch (_) {}
     if (_cachedFamilyCode == null || _cachedFamilyCode!.isEmpty) {
+      // Restored encrypted backup may contain a family code even when the
+      // remote membership row is temporarily unreachable.
+      try {
+        final stored = await _secureStorage.read(key: _familyCodeStorageKey);
+        if (stored != null && stored.trim().isNotEmpty) {
+          _cachedFamilyCode = stored.trim();
+          return _cachedFamilyCode!;
+        }
+      } catch (_) {}
       final code = _randomFamilyCode();
       try {
         await client.from('family_members').insert({
@@ -175,6 +223,14 @@ class CloudService {
           'role': 'owner',
         });
         _cachedFamilyCode = code;
+      } catch (_) {}
+    }
+    if (_cachedFamilyCode != null && _cachedFamilyCode!.isNotEmpty) {
+      try {
+        await _secureStorage.write(
+          key: _familyCodeStorageKey,
+          value: _cachedFamilyCode!,
+        );
       } catch (_) {}
     }
     return _cachedFamilyCode ?? '';
@@ -246,9 +302,11 @@ class CloudService {
         final rawName = (j as Map)['name']?.toString() ?? '';
         return RegisteredItem(
         id: j['id'].toString(),
-        name: isLegacyIndoorCameraTitle(rawName)
-            ? AppLocalizations.instance.t('default_ev_ici_camera_name')
-            : rawName,
+        name: migrateLegacyChildName(
+          isLegacyIndoorCameraTitle(rawName)
+              ? AppLocalizations.instance.t('default_ev_ici_camera_name')
+              : rawName,
+        ),
         category: ItemCategory.values[(j['category'] as num? ?? 0).toInt().clamp(0, ItemCategory.values.length - 1)],
         subtitle: j['subtitle'] ?? '',
         status: j['status'] ?? 'Çevrimiçi',
@@ -441,6 +499,60 @@ class CloudService {
       return false;
     }
   }
+
+  /// Starts a live GPS stream and keeps `item.lat`/`item.lng` up to date on Supabase.
+  /// Positions are queued when offline and flushed as soon as the connection
+  /// returns (batch upsert on a timer and on every position update).
+  static Future<void> startGPSLiveSync(RegisteredItem item) async {
+    if (!initialized) return;
+    await stopGPSLiveSync();
+    var perm = await Geolocator.checkPermission();
+    if (perm == LocationPermission.denied) {
+      perm = await Geolocator.requestPermission();
+    }
+    if (perm != LocationPermission.whileInUse &&
+        perm != LocationPermission.always) {
+      return;
+    }
+    _positionStreamSub = Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 10,
+      ),
+    ).listen((pos) async {
+      _pendingGPSPositions.add(pos);
+      item.lat = pos.latitude;
+      item.lng = pos.longitude;
+      await _flushGPSBatch(item);
+    });
+    _gpsSyncTimer = Timer.periodic(const Duration(seconds: 60), (_) async {
+      if (_pendingGPSPositions.isNotEmpty) {
+        await _flushGPSBatch(item);
+      }
+    });
+  }
+
+  static Future<void> stopGPSLiveSync() async {
+    _positionStreamSub?.cancel();
+    _positionStreamSub = null;
+    _gpsSyncTimer?.cancel();
+    _gpsSyncTimer = null;
+  }
+
+  static Future<void> _flushGPSBatch(RegisteredItem item) async {
+    if (_pendingGPSPositions.isEmpty) return;
+    final familyCode = await ensureFamilyCode();
+    if (familyCode.isEmpty) return;
+    final last = _pendingGPSPositions.last;
+    item.lat = last.latitude;
+    item.lng = last.longitude;
+    try {
+      await syncItem(item);
+      _pendingGPSPositions.clear();
+    } catch (_) {
+      // Offline — positions remain queued; retried on the next timer tick.
+    }
+  }
 }
 
 /// Walkie-talkie: record, send (base64 in walkie_messages) and play.
@@ -498,9 +610,11 @@ const String _backupStreamUrl =
 enum _StreamKind { media, mjpeg }
 
 String? _normalizeStreamUrl(String raw) {
-  final value = raw.trim();
-  if (value.isEmpty) return null;
-  if (value.length > 4096) return null;
+  var value = raw.trim();
+  if (value.isEmpty || value.length > 4096) return null;
+  // Strip wrapping quotes / angle brackets / stray whitespace.
+  value = value.replaceAll(RegExp(r'''^[\s"'<>]+|[\s"'<>]+$'''), '').trim();
+  if (value.isEmpty || value.contains(RegExp(r'\s'))) return null;
   final lower = value.toLowerCase();
   if (lower.startsWith('javascript:') ||
       lower.startsWith('file:') ||
@@ -510,10 +624,25 @@ String? _normalizeStreamUrl(String raw) {
       lower.startsWith('intent:')) {
     return null;
   }
+  // Helpful auto-clean: bare IP / host:port camera links default to RTSP.
+  if (!value.contains('://')) {
+    final looksLikeCameraAddress = RegExp(
+      r'^(\d{1,3}\.){3}\d{1,3}(:\d+)?(/.*)?$|^[A-Za-z0-9.-]+:\d+(/.*)?$',
+    ).hasMatch(value);
+    if (!looksLikeCameraAddress) return null;
+    value = 'rtsp://$value';
+  }
   final uri = Uri.tryParse(value);
   if (uri == null || !uri.hasAuthority || uri.host.isEmpty) return null;
+  if (uri.host.contains(RegExp(r'\s')) ||
+      uri.host.startsWith('.') ||
+      uri.host.endsWith('.')) {
+    return null;
+  }
   final scheme = uri.scheme.toLowerCase();
-  if (scheme != 'http' && scheme != 'https' && scheme != 'rtsp' && scheme != 'rtsps') {
+  const allowedSchemes = {'http', 'https', 'rtsp', 'rtsps', 'rtmp', 'rtmps'};
+  if (!allowedSchemes.contains(scheme)) return null;
+  if ((scheme == 'http' || scheme == 'https') && uri.port != 0 && uri.port > 65535) {
     return null;
   }
   return value;
@@ -522,7 +651,12 @@ String? _normalizeStreamUrl(String raw) {
 bool _looksLikeMjpeg(String raw) {
   final lower = raw.toLowerCase();
   if (lower.contains('.m3u8')) return false;
-  if (lower.startsWith('rtsp://') || lower.startsWith('rtsps://')) return false;
+  if (lower.startsWith('rtsp://') ||
+      lower.startsWith('rtsps://') ||
+      lower.startsWith('rtmp://') ||
+      lower.startsWith('rtmps://')) {
+    return false;
+  }
   return lower.contains('mjpg') ||
       lower.contains('mjpeg') ||
       lower.contains('multipart') ||
@@ -564,6 +698,7 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
   String? _editedUrl;
   _StreamKind _kind = _StreamKind.media;
   bool _opening = true;
+  bool _phoneMode = false;
   String? _error;
   String? _statusMessage;
   bool _muted = false;
@@ -748,7 +883,36 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
     _handleFailure('MJPEG akışına bağlanılamadı.');
   }
 
+  void _openPhoneCamera() {
+    if (_phoneMode) return;
+    _loadingTimer?.cancel();
+    _fallbackTimer?.cancel();
+    _errorSub?.cancel();
+    _playingSub?.cancel();
+    _attemptToken++;
+    try {
+      _player.stop();
+    } catch (_) {}
+    setState(() {
+      _phoneMode = true;
+      _opening = false;
+      _error = null;
+      _statusMessage = null;
+    });
+  }
+
+  Future<void> _openExternalStream() async {
+    if (!_phoneMode) return;
+    setState(() => _phoneMode = false);
+    _prepareCandidates();
+    await _startCurrent();
+  }
+
   Future<void> _retry() async {
+    if (_phoneMode) {
+      await _openExternalStream();
+      return;
+    }
     _prepareCandidates();
     await _startCurrent();
   }
@@ -803,7 +967,7 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF0E2923),
-        title: const Text('Kamera Linki Düzenle', style: TextStyle(color: Color(0xFF4ADE80))),
+        title: const Text('Kendi Kamera Linkini Gir / Düzenle', style: TextStyle(color: Color(0xFF4ADE80))),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -820,7 +984,7 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
               ),
               const SizedBox(height: 8),
               const Text(
-                'Desteklenen formatlar: rtsp://..., https://....m3u8 (HLS), http://.../mjpg (MJPEG)',
+                'Desteklenen formatlar: http://..., https://....m3u8 (HLS), rtsp://..., rtmp://..., http://.../mjpg (MJPEG)',
                 style: TextStyle(fontSize: 11, color: Colors.white70),
               ),
               const SizedBox(height: 6),
@@ -903,8 +1067,68 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(14),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            glassCard(
+            Row(
+              children: [
+                Expanded(
+                  child: _modeTab(
+                    icon: Icons.videocam,
+                    label: 'Harici Kamera (RTSP/IP)',
+                    selected: !_phoneMode,
+                    onTap: _openExternalStream,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _modeTab(
+                    icon: Icons.phone_android,
+                    label: 'Telefon Kamerasını Canlı Aç (Ön/Arka)',
+                    selected: _phoneMode,
+                    onTap: _openPhoneCamera,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (_phoneMode)
+              PhoneCameraView(item: widget.item, onSave: widget.onSave)
+            else ...[
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2AA8A8),
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: _editLink,
+                  icon: const Icon(Icons.edit),
+                  label: const Text(
+                    'Kendi Kamera Linkini Gir / Düzenle',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF4ADE80),
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: _openPhoneCamera,
+                  icon: const Icon(Icons.photo_camera_front),
+                  label: const Text(
+                    'Gerçek Cihaz Kamerasını Aç',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              glassCard(
               padding: const EdgeInsets.all(6),
               child: AspectRatio(
                 aspectRatio: 16 / 9,
@@ -1054,6 +1278,46 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
                   ),
                 ],
               ],
+            ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _modeTab({
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected
+              ? const Color(0xFF2AA8A8)
+              : const Color(0xFF0E2923).withValues(alpha: 0.8),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? const Color(0xFF4ADE80) : Colors.white24,
+          ),
+        ),
+        child: Column(
+          children: [
+            Icon(icon, size: 20, color: selected ? Colors.black : const Color(0xFF4ADE80)),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: selected ? Colors.black : Colors.white,
+              ),
             ),
           ],
         ),

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Family-R</string>
+    <string name="widget_sos_title">🚨 ACİL SOS</string>
+    <string name="widget_sos_subtitle">Tek dokun: Aile alarmı</string>
+    <string name="widget_sos_description">Family-R tek dokunuşluk acil SOS alarm widget\'ı</string>
+</resources>

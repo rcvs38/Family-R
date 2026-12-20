@@ -28,6 +28,13 @@ CREATE TABLE family_items (
   extra_info TEXT,
   guard_mode BOOLEAN NOT NULL DEFAULT false,
   speed_limit INTEGER NOT NULL DEFAULT 130,
+  birth_date DATE,
+  nationality TEXT,
+  disability_status TEXT,
+  physical_measurements TEXT,
+  health_insurance TEXT,
+  spoken_languages TEXT,
+  emergency_health_card BOOLEAN NOT NULL DEFAULT false,
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT now()
 );
 
@@ -74,6 +81,13 @@ $$ LANGUAGE sql STABLE;
 
 -- family_items: only same-family members can read or write
 CREATE POLICY fi_read_write ON family_items
+  FOR SELECT, INSERT, UPDATE, DELETE
+  USING (is_family_member(family_code))
+  WITH CHECK (is_family_member(family_code));
+
+-- New personal card fields (birth date, nationality, disability status,
+-- physical measurements, health insurance, spoken languages, emergency health card)
+CREATE POLICY fi_new_fields ON family_items
   FOR SELECT, INSERT, UPDATE, DELETE
   USING (is_family_member(family_code))
   WITH CHECK (is_family_member(family_code));

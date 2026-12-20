@@ -37,6 +37,13 @@ class UserManualScreen extends StatelessWidget {
     '6',
     '7',
     '8',
+    '9',
+    '10',
+    '11',
+    '12',
+    '13',
+    '14',
+    '15',
   ];
 
   @override
@@ -86,6 +93,16 @@ class UserManualScreen extends StatelessWidget {
               titleKey: 'manual_section${_sectionKeys[i]}_title',
               bodyKey: 'manual_section${_sectionKeys[i]}_body',
               showSettingsButton: i == 0,
+            ),
+            const SizedBox(height: 10),
+          ],
+          const SizedBox(height: 10),
+          for (final n in const ['16', '17', '18']) ...[
+            _ManualSectionCard(
+              index: 0,
+              number: n,
+              titleKey: 'manual_section$n\_title',
+              bodyKey: 'manual_section$n\_body',
             ),
             const SizedBox(height: 10),
           ],

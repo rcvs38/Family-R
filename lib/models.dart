@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'localization.dart';
 
 class BgScaffold extends StatelessWidget {
   final Widget child;
@@ -46,6 +47,23 @@ bool isLegacyIndoorCameraTitle(String name) {
   return trimmed.startsWith('Frankfurt') &&
       trimmed.toLowerCase().contains('ev içi') &&
       trimmed.toLowerCase().contains('kamera');
+}
+
+/// Legacy hardcoded default person name ("Ahmet (Çocuk)") that must never be
+/// shown anymore. Old records containing it are migrated to the localized
+/// generic "Kişi 1 / Person 1" name.
+bool isLegacyChildName(String name) {
+  final trimmed = name.trim().toLowerCase();
+  return trimmed == 'ahmet (çocuk)' || trimmed == 'ahmet (cocuk)';
+}
+
+/// Returns the localized generic person name ("Kişi 1" / "Person 1").
+String defaultPersonName() =>
+    AppLocalizations.instance.t('default_person_name');
+
+/// Replaces the legacy default child name with the localized generic name.
+String migrateLegacyChildName(String name) {
+  return isLegacyChildName(name) ? defaultPersonName() : name;
 }
 
 extension ItemCategoryLabels on ItemCategory {
@@ -151,9 +169,10 @@ class RegisteredItem {
   factory RegisteredItem.fromJson(Map<String, dynamic> j) {
     final rawCategory = (j['category'] as num?)?.toInt() ?? 0;
     final category = ItemCategory.values[rawCategory.clamp(0, ItemCategory.values.length - 1)];
+    final rawName = (j['name'] ?? '').toString();
     return RegisteredItem(
       id: j['id'].toString(),
-      name: j['name'] ?? '',
+      name: migrateLegacyChildName(rawName),
       category: category,
       subtitle: j['subtitle'] ?? '',
       status: j['status'] ?? 'Çevrimiçi',

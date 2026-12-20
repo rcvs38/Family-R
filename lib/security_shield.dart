@@ -76,7 +76,12 @@ class SecurityShieldService {
     final uri = Uri.tryParse(value);
     if (uri == null || !uri.hasAuthority || uri.host.isEmpty) return false;
     final scheme = uri.scheme.toLowerCase();
-    return scheme == 'http' || scheme == 'https' || scheme == 'rtsp' || scheme == 'rtsps';
+    return scheme == 'http' ||
+        scheme == 'https' ||
+        scheme == 'rtsp' ||
+        scheme == 'rtsps' ||
+        scheme == 'rtmp' ||
+        scheme == 'rtmps';
   }
 
   static bool isSafeWebUrl(String raw) {
@@ -482,6 +487,12 @@ class DuressService {
     if (_active) return;
     _active = true;
     try {
+      await const FlutterSecureStorage().write(
+        key: 'family_r_duress_active',
+        value: '1',
+      );
+    } catch (_) {}
+    try {
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) {
         perm = await Geolocator.requestPermission();
@@ -511,10 +522,16 @@ class DuressService {
         }
       }, onError: (_) {});
       _stopTimer?.cancel();
-      _stopTimer = Timer(const Duration(minutes: 15), () {
+      _stopTimer = Timer(const Duration(minutes: 15), () async {
         _sub?.cancel();
         _sub = null;
         _active = false;
+        try {
+          await const FlutterSecureStorage().write(
+            key: 'family_r_duress_active',
+            value: '0',
+          );
+        } catch (_) {}
       });
     } catch (_) {
       await _sendSos('DURESS_SOS', null, null);

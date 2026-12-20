@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Debug
 import android.os.Environment
 import android.provider.MediaStore
@@ -20,7 +21,31 @@ class MainActivity : FlutterFragmentActivity() {
     private val storageChannel = "com.familyr.family_r/storage"
     private val securityChannel = "com.familyr.family_r/security"
     private val systemChannel = "com.familyr.family_r/system"
+    private var systemMethodChannel: MethodChannel? = null
     private var pendingFileResult: MethodChannel.Result? = null
+    private var pendingSos = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        handleSosIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSosIntent(intent)
+    }
+
+    private fun handleSosIntent(intent: Intent?) {
+        if (intent == null) return
+        val isSos = intent.action == FamilyRSosWidget.ACTION_SOS ||
+            intent.getBooleanExtra(FamilyRSosWidget.EXTRA_SOS_TRIGGER, false)
+        if (!isSos) return
+        pendingSos = true
+        intent.removeExtra(FamilyRSosWidget.EXTRA_SOS_TRIGGER)
+        intent.action = null
+        systemMethodChannel?.invokeMethod("sosTriggered", null)
+    }
 
     private val openTextFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val result = pendingFileResult
@@ -79,9 +104,16 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, systemChannel)
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, systemChannel)
+        systemMethodChannel = channel
+        channel
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "consumeSosIntent" -> {
+                        val trigger = pendingSos
+                        pendingSos = false
+                        result.success(trigger)
+                    }
                     "openAppSettings" -> {
                         try {
                             val intent = Intent(

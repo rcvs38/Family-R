@@ -18,6 +18,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'cloud_media.dart';
 import 'evidence_storage.dart';
 import 'models.dart';
+import 'offline_map_cache.dart';
 
 const String _osmTileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
@@ -861,7 +862,7 @@ class _RemoteDeviceCenterScreenState extends State<RemoteDeviceCenterScreen> {
                         initialZoom: 15,
                       ),
                       children: [
-                        TileLayer(urlTemplate: _osmTileUrl, userAgentPackageName: 'com.familyr.family_r'),
+                        TileLayer(urlTemplate: _osmTileUrl, userAgentPackageName: 'com.familyr.family_r', tileProvider: OfflineMapTileProvider()),
                         if (historyPoints.length > 1)
                           PolylineLayer(
                             polylines: [
