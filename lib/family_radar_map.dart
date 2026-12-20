@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -11,7 +11,7 @@ import 'offline_map_cache.dart';
 /// Opened from the app bar "Tüm Harita" button in main.dart.
 class FamilyRadarMapScreen extends StatefulWidget {
   final List<RegisteredItem> items;
-  final void Function(RegisteredItem item);
+  final void Function(RegisteredItem item) onAddItem;
 
   const FamilyRadarMapScreen({
     super.key,
@@ -30,8 +30,8 @@ class _FamilyRadarMapScreenState extends State<FamilyRadarMapScreen> {
   List<Marker> _buildMarkers(List<RegisteredItem> items) {
     final markers = <Marker>[];
     for (final item in items) {
-      final lat = item.lat ?? _defaultCenter.latitude;
-      final lng = item.lng ?? _defaultCenter.longitude;
+      final lat = item.lat;
+      final lng = item.lng;
       final color = _getItemColor(item.category);
       markers.add(
         Marker(
@@ -78,8 +78,8 @@ class _FamilyRadarMapScreenState extends State<FamilyRadarMapScreen> {
   Widget build(BuildContext context) {
     final items = widget.items;
     final center = LatLng(
-      items.isNotEmpty ? items.first.lat ?? _defaultCenter.latitude : _defaultCenter.latitude,
-      items.isNotEmpty ? items.first.lng ?? _defaultCenter.longitude : _defaultCenter.longitude,
+      items.isNotEmpty ? items.first.lat : _defaultCenter.latitude,
+      items.isNotEmpty ? items.first.lng : _defaultCenter.longitude,
     );
     return Scaffold(
       appBar: AppBar(

@@ -54,7 +54,7 @@ class CloudService {
 
   /// Live position stream (Geolocator) for offline queuing & sync.
   static StreamSubscription<Position>? _positionStreamSub;
-  static List<Position> _pendingGPSPositions = [];
+  static final List<Position> _pendingGPSPositions = [];
   static Timer? _gpsSyncTimer;
 
   static Future<void> applyRestoredFamilyCode(String code) async {

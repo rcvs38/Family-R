@@ -101,8 +101,8 @@ class UserManualScreen extends StatelessWidget {
             _ManualSectionCard(
               index: 0,
               number: n,
-              titleKey: 'manual_section$n\_title',
-              bodyKey: 'manual_section$n\_body',
+              titleKey: 'manual_section${n}_title',
+              bodyKey: 'manual_section${n}_body',
             ),
             const SizedBox(height: 10),
           ],
