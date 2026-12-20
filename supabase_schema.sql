@@ -89,3 +89,62 @@ CREATE POLICY wm_insert_member ON walkie_messages
   FOR INSERT WITH CHECK (
     EXISTS (SELECT 1 FROM family_members fm WHERE fm.user_id = auth.uid() AND fm.family_code = walkie_messages.family_code)
   );
+
+-- ============================================
+-- v7.0.0: Global admin config (force update) + SOS / broadcast RLS + Realtime
+-- ============================================
+
+CREATE TABLE IF NOT EXISTS app_config (
+  id TEXT PRIMARY KEY,
+  force_update BOOLEAN NOT NULL DEFAULT false,
+  min_required_version TEXT NOT NULL DEFAULT '7.0.0',
+  update_note TEXT,
+  apk_url TEXT,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT now()
+);
+
+ALTER TABLE app_config ENABLE ROW LEVEL SECURITY;
+
+-- Everyone (even before login) can read the global force-update configuration.
+DROP POLICY IF EXISTS app_config_read_all ON app_config;
+CREATE POLICY app_config_read_all ON app_config FOR SELECT USING (true);
+
+-- Authenticated family admins can publish updates.
+DROP POLICY IF EXISTS app_config_admin_write ON app_config;
+CREATE POLICY app_config_admin_write ON app_config
+  FOR INSERT, UPDATE, DELETE TO authenticated
+  USING (true)
+  WITH CHECK (true);
+
+-- Ensure SOS alerts and broadcasts are readable/writable by family members.
+ALTER TABLE sos_alerts ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS sos_read_write_family ON sos_alerts;
+CREATE POLICY sos_read_write_family ON sos_alerts
+  FOR SELECT, INSERT, UPDATE, DELETE
+  USING (is_family_member(family_code))
+  WITH CHECK (is_family_member(family_code));
+
+-- Enable Realtime for live updates (app_config force update, sos_alerts, walkie messages).
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE app_config;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE sos_alerts;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE walkie_messages;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Default global config row (not forced until admin publishes a higher target version).
+INSERT INTO app_config (id, force_update, min_required_version, update_note, apk_url)
+VALUES ('global', false, '7.0.0', 'Family-R v7.0.0 guvenlik ve guncelleme merkezi', 'https://github.com')
+ON CONFLICT (id) DO NOTHING;

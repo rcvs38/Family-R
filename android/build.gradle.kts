@@ -19,6 +19,17 @@ subprojects {
     project.evaluationDependsOn(":app")
 }
 
+// AGP 9.x lint analysis can crash on third-party plugin sources
+// (e.g. image_picker_android ExifDataCopier.java) during release builds.
+// Disable the release lintVital tasks so release APK builds stay reliable.
+subprojects {
+    tasks.configureEach {
+        if (name.startsWith("lintVital")) {
+            enabled = false
+        }
+    }
+}
+
 tasks.register<Delete>("clean") {
     delete(rootProject.layout.buildDirectory)
 }

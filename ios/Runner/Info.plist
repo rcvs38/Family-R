@@ -53,6 +53,20 @@
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Family-R scans nearby vehicle Bluetooth, OBD-II and BLE GPS trackers.</string>
+	<key>NSBluetoothPeripheralUsageDescription</key>
+	<string>Family-R uses Bluetooth for nearby vehicle and GPS tracker discovery.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Family-R shares live location for family tracking and smart parking.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Family-R shares live location for family tracking and smart parking.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Family-R uses the camera for security evidence and document scanning.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Family-R uses the microphone for walkie-talkie voice messages.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Family-R accesses photos for document scanning and sharing.</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

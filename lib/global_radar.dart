@@ -1,10 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:http/http.dart' as http;
 import 'package:geolocator/geolocator.dart';
+import 'package:sensors_plus/sensors_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'models.dart';
 import 'cloud_media.dart';
 
@@ -301,7 +306,13 @@ class GlobalCameraRadarService {
 class GlobalCameraRadarScreen extends StatefulWidget {
   final RegisteredItem item;
   final Future<void> Function() onSave;
-  const GlobalCameraRadarScreen({super.key, required this.item, required this.onSave});
+  final Future<void> Function(RegisteredItem item)? onAddItem;
+  const GlobalCameraRadarScreen({
+    super.key,
+    required this.item,
+    required this.onSave,
+    this.onAddItem,
+  });
   @override
   State<GlobalCameraRadarScreen> createState() => _GlobalCameraRadarScreenState();
 }
@@ -340,6 +351,16 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
         ),
         title: Text('${widget.item.name} - Kameralar'),
         actions: [
+          IconButton(
+            tooltip: 'Yerel Ağ Kamera Tarayıcısı',
+            icon: const Icon(Icons.wifi_tethering, color: Color(0xFF4ADE80)),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => LocalNetworkScannerScreen(onAddItem: widget.onAddItem),
+              ),
+            ),
+          ),
           IconButton(icon: const Icon(Icons.refresh), onPressed: _scan),
           IconButton(icon: const Icon(Icons.home), onPressed: () => Navigator.popUntil(context, (r) => r.isFirst)),
         ],
@@ -360,6 +381,1409 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
           ])));
         })),
       ]),
+    );
+  }
+}
+
+// ===========================================================================
+// Global Smart Safety Tools
+// ===========================================================================
+
+class EmergencyCountry {
+  final String name;
+  final String code;
+  final String languageCode;
+  final String police;
+  final String ambulance;
+  final double? minLat;
+  final double? maxLat;
+  final double? minLng;
+  final double? maxLng;
+
+  const EmergencyCountry({
+    required this.name,
+    required this.code,
+    required this.languageCode,
+    required this.police,
+    required this.ambulance,
+    this.minLat,
+    this.maxLat,
+    this.minLng,
+    this.maxLng,
+  });
+
+  bool contains(double lat, double lng) {
+    if (minLat == null || maxLat == null || minLng == null || maxLng == null) {
+      return false;
+    }
+    return lat >= minLat! && lat <= maxLat! && lng >= minLng! && lng <= maxLng!;
+  }
+}
+
+const List<EmergencyCountry> emergencyCountries = [
+  EmergencyCountry(
+    name: 'Almanya',
+    code: 'DE',
+    languageCode: 'de',
+    police: '110',
+    ambulance: '112',
+    minLat: 47.2,
+    maxLat: 55.1,
+    minLng: 5.5,
+    maxLng: 15.2,
+  ),
+  EmergencyCountry(
+    name: 'Türkiye',
+    code: 'TR',
+    languageCode: 'tr',
+    police: '155',
+    ambulance: '112',
+    minLat: 35.8,
+    maxLat: 42.2,
+    minLng: 25.6,
+    maxLng: 44.9,
+  ),
+  EmergencyCountry(
+    name: 'Sırbistan',
+    code: 'RS',
+    languageCode: 'en',
+    police: '192',
+    ambulance: '194',
+    minLat: 42.2,
+    maxLat: 46.2,
+    minLng: 18.8,
+    maxLng: 23.1,
+  ),
+  EmergencyCountry(
+    name: 'Bulgaristan',
+    code: 'BG',
+    languageCode: 'en',
+    police: '166',
+    ambulance: '150',
+    minLat: 41.2,
+    maxLat: 44.3,
+    minLng: 22.3,
+    maxLng: 28.7,
+  ),
+  EmergencyCountry(
+    name: 'Avusturya',
+    code: 'AT',
+    languageCode: 'de',
+    police: '133',
+    ambulance: '144',
+    minLat: 46.3,
+    maxLat: 49.1,
+    minLng: 9.4,
+    maxLng: 17.2,
+  ),
+  EmergencyCountry(
+    name: 'İsviçre',
+    code: 'CH',
+    languageCode: 'de',
+    police: '117',
+    ambulance: '144',
+    minLat: 45.8,
+    maxLat: 47.9,
+    minLng: 5.9,
+    maxLng: 10.6,
+  ),
+  EmergencyCountry(
+    name: 'Fransa',
+    code: 'FR',
+    languageCode: 'en',
+    police: '17',
+    ambulance: '15',
+    minLat: 42.3,
+    maxLat: 51.1,
+    minLng: -5.2,
+    maxLng: 9.6,
+  ),
+  EmergencyCountry(
+    name: 'Hollanda',
+    code: 'NL',
+    languageCode: 'en',
+    police: '112',
+    ambulance: '112',
+    minLat: 50.7,
+    maxLat: 53.6,
+    minLng: 3.3,
+    maxLng: 7.3,
+  ),
+  EmergencyCountry(
+    name: 'Uluslararası / Diğer',
+    code: 'INT',
+    languageCode: 'en',
+    police: '112',
+    ambulance: '112',
+  ),
+];
+
+class LocalCameraFinding {
+  final String ip;
+  final int port;
+  final String kind;
+  final String url;
+
+  const LocalCameraFinding({
+    required this.ip,
+    required this.port,
+    required this.kind,
+    required this.url,
+  });
+}
+
+class LocalNetworkScannerService {
+  static Future<String?> localIp() async {
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: false,
+        includeLinkLocal: false,
+      );
+      final candidates = <String>[];
+      for (final iface in interfaces) {
+        for (final addr in iface.addresses) {
+          final ip = addr.address;
+          if (ip.startsWith('192.168.') || ip.startsWith('10.') || ip.startsWith('172.')) {
+            candidates.add(ip);
+          } else if (!ip.startsWith('127.')) {
+            candidates.add(ip);
+          }
+        }
+      }
+      if (candidates.isEmpty) return null;
+      return candidates.first;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static LocalCameraFinding _findingFor(String ip, int port) {
+    if (port == 554) {
+      return LocalCameraFinding(ip: ip, port: port, kind: 'RTSP Kamera', url: 'rtsp://$ip:$port/');
+    }
+    if (port == 8080) {
+      return LocalCameraFinding(ip: ip, port: port, kind: 'HTTP / MJPEG Kamera', url: 'http://$ip:$port/');
+    }
+    return LocalCameraFinding(ip: ip, port: port, kind: 'HTTP / Web Kamera', url: 'http://$ip/');
+  }
+
+  static Future<List<LocalCameraFinding>> scan({
+    void Function(int scanned, int total)? onProgress,
+  }) async {
+    final ownIp = await localIp();
+    if (ownIp == null) return [];
+    final parts = ownIp.split('.');
+    if (parts.length != 4) return [];
+    final prefix = '${parts[0]}.${parts[1]}.${parts[2]}';
+    const ports = [554, 80, 8080];
+    final targets = <(String, int)>[];
+    for (var i = 1; i <= 254; i++) {
+      final ip = '$prefix.$i';
+      if (ip == ownIp) continue;
+      for (final port in ports) {
+        targets.add((ip, port));
+      }
+    }
+
+    final found = <LocalCameraFinding>[];
+    var index = 0;
+    var done = 0;
+    var lastReported = 0;
+
+    Future<void> worker() async {
+      while (true) {
+        if (index >= targets.length) return;
+        final target = targets[index++];
+        Socket? socket;
+        try {
+          socket = await Socket.connect(
+            target.$1,
+            target.$2,
+            timeout: const Duration(milliseconds: 350),
+          );
+          found.add(_findingFor(target.$1, target.$2));
+        } catch (_) {
+          // Closed or filtered port.
+        } finally {
+          try {
+            socket?.destroy();
+          } catch (_) {}
+        }
+        done++;
+        if (done - lastReported >= 20) {
+          lastReported = done;
+          onProgress?.call(done, targets.length);
+        }
+      }
+    }
+
+    await Future.wait(List.generate(48, (_) => worker()));
+    onProgress?.call(done, targets.length);
+    found.sort((a, b) {
+      final c = a.ip.compareTo(b.ip);
+      if (c != 0) return c;
+      return a.port.compareTo(b.port);
+    });
+    return found;
+  }
+}
+
+class LocalNetworkScannerScreen extends StatefulWidget {
+  final Future<void> Function(RegisteredItem item)? onAddItem;
+  const LocalNetworkScannerScreen({super.key, this.onAddItem});
+
+  @override
+  State<LocalNetworkScannerScreen> createState() => _LocalNetworkScannerScreenState();
+}
+
+class _LocalNetworkScannerScreenState extends State<LocalNetworkScannerScreen> {
+  bool _scanning = false;
+  int _scanned = 0;
+  int _total = 0;
+  String? _localIp;
+  String? _error;
+  List<LocalCameraFinding> _findings = [];
+  final Set<String> _added = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadIp();
+  }
+
+  Future<void> _loadIp() async {
+    final ip = await LocalNetworkScannerService.localIp();
+    if (mounted) setState(() => _localIp = ip);
+  }
+
+  Future<void> _scan() async {
+    if (_scanning) return;
+    setState(() {
+      _scanning = true;
+      _error = null;
+      _scanned = 0;
+      _total = 0;
+      _findings = [];
+    });
+    await _loadIp();
+    final result = await LocalNetworkScannerService.scan(
+      onProgress: (done, total) {
+        if (!mounted) return;
+        setState(() {
+          _scanned = done;
+          _total = total;
+        });
+      },
+    );
+    if (!mounted) return;
+    setState(() {
+      _scanning = false;
+      _findings = result;
+      if (result.isEmpty) {
+        _error = 'Yerel ağda açık 554 / 80 / 8080 kamera portu bulunamadı.';
+      }
+    });
+  }
+
+  Future<void> _addFinding(LocalCameraFinding f) async {
+    final key = '${f.ip}:${f.port}';
+    if (widget.onAddItem == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Listeye eklemek için ana sayfadaki Güvenlik Araçları bölümünü kullanın.')),
+      );
+      return;
+    }
+    final item = RegisteredItem(
+      id: 'local-${f.ip}-${f.port}-${DateTime.now().millisecondsSinceEpoch}',
+      name: 'Yerel Kamera ${f.ip}:${f.port}',
+      category: ItemCategory.evIci,
+      subtitle: 'Yerel Ağ Taraması • ${f.kind}',
+      status: 'Bulundu',
+      lat: 50.1109,
+      lng: 8.6821,
+      rtspOrPhone: f.url,
+      extraInfo: 'Kaynak: Yerel Ağ Kamera Tarayıcısı\nIP: ${f.ip}\nPort: ${f.port}',
+    );
+    await widget.onAddItem!(item);
+    if (!mounted) return;
+    setState(() => _added.add(key));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${f.ip}:${f.port} kayıtlı kameralara eklendi.')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = _total > 0 ? (_scanned / _total).clamp(0.0, 1.0) : null;
+    return BgScaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        title: const Text('Yerel Ağ Kamera Tarayıcısı'),
+        actions: [
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _scanning ? null : _scan),
+        ],
+      ),
+      child: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          glassCard(
+            borderColor: const Color(0xFF2AA8A8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.wifi_tethering, color: Color(0xFF4ADE80)),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Otomatik IP / RTSP Kamera Tarayıcısı',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF4ADE80)),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _localIp == null
+                      ? 'Yerel Wi-Fi IP adresi alınıyor...'
+                      : 'Yerel IP: $_localIp • Alt ağ /24 taranıyor (port 554, 80, 8080)',
+                  style: const TextStyle(fontSize: 12, color: Colors.white70),
+                ),
+                const SizedBox(height: 10),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2AA8A8),
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                  ),
+                  onPressed: _scanning ? null : _scan,
+                  icon: const Icon(Icons.radar),
+                  label: Text(
+                    _scanning
+                        ? 'Taranıyor: $_scanned / $_total'
+                        : 'Yerel Ağdaki Kameraları Tara',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                if (_scanning) ...[
+                  const SizedBox(height: 10),
+                  LinearProgressIndicator(value: progress, color: const Color(0xFF4ADE80), backgroundColor: Colors.white12),
+                ],
+                if (_error != null) ...[
+                  const SizedBox(height: 10),
+                  Text(_error!, style: const TextStyle(fontSize: 12, color: Colors.orangeAccent)),
+                ],
+                if (!_scanning && _findings.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    '${_findings.length} açık kamera portu bulundu. Tek tıkla listeye ekleyebilirsiniz.',
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF4ADE80)),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          for (final f in _findings)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: glassCard(
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.videocam, color: Color(0xFF4ADE80)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('${f.ip}:${f.port}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                              Text('${f.kind} • ${f.url}', style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF2AA8A8),
+                              side: const BorderSide(color: Color(0xFF2AA8A8)),
+                            ),
+                            onPressed: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => LiveCameraPlayerScreen(
+                                  title: 'Yerel Kamera ${f.ip}:${f.port}',
+                                  streamUrl: f.url,
+                                ),
+                              ),
+                            ),
+                            icon: const Icon(Icons.play_arrow),
+                            label: const Text('İzle'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF4ADE80),
+                              foregroundColor: Colors.black,
+                            ),
+                            onPressed: _added.contains('${f.ip}:${f.port}')
+                                ? null
+                                : () => _addFinding(f),
+                            icon: Icon(_added.contains('${f.ip}:${f.port}') ? Icons.check : Icons.add),
+                            label: Text(_added.contains('${f.ip}:${f.port}') ? 'Eklendi' : 'Listeye Ekle'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          const SizedBox(height: 60),
+        ],
+      ),
+    );
+  }
+}
+
+class GlobalSafetyToolsScreen extends StatefulWidget {
+  final List<RegisteredItem> items;
+  final Future<void> Function(RegisteredItem item)? onAddItem;
+
+  const GlobalSafetyToolsScreen({
+    super.key,
+    required this.items,
+    this.onAddItem,
+  });
+
+  @override
+  State<GlobalSafetyToolsScreen> createState() => _GlobalSafetyToolsScreenState();
+}
+
+class _GlobalSafetyToolsScreenState extends State<GlobalSafetyToolsScreen> {
+  StreamSubscription<AccelerometerEvent>? _accelSub;
+  bool _accelEnabled = false;
+  double _currentG = 1.0;
+  DateTime _lastImpact = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _impactAlertActive = false;
+  int _impactRemaining = 0;
+  Timer? _impactTimer;
+
+  int _checkInMinutes = 5;
+  int _checkInRemaining = 0;
+  bool _checkInActive = false;
+  Timer? _checkInTimer;
+
+  EmergencyCountry _country = emergencyCountries.last;
+  bool _detectingCountry = true;
+  String _countrySource = 'Cihaz dili / ülke ayarına göre';
+  int _profileIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _detectCountry();
+  }
+
+  @override
+  void dispose() {
+    _accelSub?.cancel();
+    _impactTimer?.cancel();
+    _checkInTimer?.cancel();
+    super.dispose();
+  }
+
+  List<RegisteredItem> get _healthProfiles => widget.items
+      .where((e) =>
+          e.category == ItemCategory.kisi ||
+          parseExtraInfo(e.extraInfo).containsKey('Kan Grubu') ||
+          parseExtraInfo(e.extraInfo).containsKey('Alerji / Kronik Hastalık / İlaçlar'))
+      .toList();
+
+  RegisteredItem? get _selectedProfile {
+    final profiles = _healthProfiles;
+    if (profiles.isEmpty) return null;
+    return profiles[_profileIndex.clamp(0, profiles.length - 1)];
+  }
+
+  String _formatDuration(int seconds) {
+    final m = seconds ~/ 60;
+    final s = seconds % 60;
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+
+  Future<String> _withLocation(String prefix) async {
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.whileInUse || perm == LocationPermission.always) {
+        final pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(timeLimit: Duration(seconds: 6)),
+        );
+        return '$prefix | GPS: ${pos.latitude.toStringAsFixed(6)}, ${pos.longitude.toStringAsFixed(6)}';
+      }
+    } catch (_) {}
+    return prefix;
+  }
+
+  Future<void> _sendAutomaticSos(String note) async {
+    final ok = await CloudService.sendSOS('Family-R Güvenlik Aracı', note: note);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(ok
+            ? '🚨 Acil SOS tüm aile üyelerine gönderildi.'
+            : '⚠️ SOS gönderilemedi. Bağlantıyı kontrol edin.'),
+      ),
+    );
+  }
+
+  void _toggleAccidentDetection() {
+    if (_accelEnabled) {
+      _accelSub?.cancel();
+      _accelSub = null;
+      _impactTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _accelEnabled = false;
+          _impactAlertActive = false;
+          _impactRemaining = 0;
+          _currentG = 1.0;
+        });
+      }
+      return;
+    }
+    try {
+      _accelSub = accelerometerEventStream().listen((event) {
+        final g = sqrt(event.x * event.x + event.y * event.y + event.z * event.z) / 9.80665;
+        if (!mounted) return;
+        if ((g - _currentG).abs() > 0.12) {
+          setState(() => _currentG = g);
+        }
+        if (g >= 3.0 &&
+            !_impactAlertActive &&
+            DateTime.now().difference(_lastImpact).inSeconds >= 20) {
+          _startImpactCountdown();
+        }
+      }, onError: (_) {});
+    } catch (_) {}
+    setState(() => _accelEnabled = true);
+  }
+
+  void _startImpactCountdown() {
+    _lastImpact = DateTime.now();
+    _impactAlertActive = true;
+    _impactRemaining = 15;
+    HapticFeedback.heavyImpact();
+    _impactTimer?.cancel();
+    if (mounted) setState(() {});
+    _impactTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_impactRemaining <= 1) {
+        timer.cancel();
+        setState(() {
+          _impactRemaining = 0;
+          _impactAlertActive = false;
+        });
+        final note = await _withLocation(
+          'Otomatik trafik kazası / sert düşme algılandı (${_currentG.toStringAsFixed(1)}G). 15 saniyelik iptal süresi doldu.',
+        );
+        await _sendAutomaticSos(note);
+      } else {
+        setState(() => _impactRemaining--);
+      }
+    });
+  }
+
+  void _cancelImpact() {
+    _impactTimer?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _impactAlertActive = false;
+      _impactRemaining = 0;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Kaza / düşme algılama iptal edildi (Güvendeyim).')),
+    );
+  }
+
+  void _startCheckInTimer() {
+    _checkInTimer?.cancel();
+    setState(() {
+      _checkInActive = true;
+      _checkInRemaining = _checkInMinutes * 60;
+    });
+    _checkInTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_checkInRemaining <= 1) {
+        timer.cancel();
+        setState(() {
+          _checkInRemaining = 0;
+          _checkInActive = false;
+        });
+        final note = await _withLocation(
+          'Güvenlik nöbeti süresi doldu ($_checkInMinutes dk). "Güvendeyim" onayı gelmedi!',
+        );
+        await _sendAutomaticSos(note);
+      } else {
+        setState(() => _checkInRemaining--);
+      }
+    });
+  }
+
+  void _confirmCheckInSafe() {
+    if (!_checkInActive) return;
+    _checkInTimer?.cancel();
+    setState(() {
+      _checkInActive = false;
+      _checkInRemaining = 0;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Güvendeyim onayı alındı. Güvenlik nöbeti durduruldu.')),
+    );
+  }
+
+  EmergencyCountry? _countryFromLatLng(double lat, double lng) {
+    for (final c in emergencyCountries) {
+      if (c.contains(lat, lng)) return c;
+    }
+    return null;
+  }
+
+  EmergencyCountry? _countryFromLocale() {
+    try {
+      final locale = Platform.localeName;
+      final parts = locale.split(RegExp(r'[_-]'));
+      final code = parts.isEmpty ? '' : parts.last.toUpperCase();
+      for (final c in emergencyCountries) {
+        if (c.code == code) return c;
+      }
+      if (parts.isNotEmpty) {
+        final lang = parts.first.toLowerCase();
+        if (lang == 'de') return emergencyCountries.firstWhere((c) => c.code == 'DE');
+        if (lang == 'tr') return emergencyCountries.firstWhere((c) => c.code == 'TR');
+        if (lang == 'sr') return emergencyCountries.firstWhere((c) => c.code == 'RS');
+        if (lang == 'bg') return emergencyCountries.firstWhere((c) => c.code == 'BG');
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _detectCountry() async {
+    if (mounted) setState(() => _detectingCountry = true);
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.whileInUse || perm == LocationPermission.always) {
+        final pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(timeLimit: Duration(seconds: 6)),
+        );
+        final found = _countryFromLatLng(pos.latitude, pos.longitude);
+        if (found != null) {
+          if (mounted) {
+            setState(() {
+              _country = found;
+              _detectingCountry = false;
+              _countrySource =
+                  'GPS ile algılandı: ${pos.latitude.toStringAsFixed(3)}, ${pos.longitude.toStringAsFixed(3)}';
+            });
+          }
+          return;
+        }
+      }
+    } catch (_) {}
+    final byLocale = _countryFromLocale() ?? emergencyCountries.last;
+    if (mounted) {
+      setState(() {
+        _country = byLocale;
+        _detectingCountry = false;
+        _countrySource = 'Cihaz dili / ülke ayarına göre';
+      });
+    }
+  }
+
+  Future<void> _callNumber(String number) async {
+    final clean = number.replaceAll(RegExp(r'[^0-9+]'), '');
+    if (clean.isEmpty) return;
+    try {
+      await launchUrl(Uri(scheme: 'tel', path: clean), mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Arama başlatılamadı ($clean).')),
+        );
+      }
+    }
+  }
+
+  Widget _title(IconData icon, String text, {Color color = const Color(0xFF4ADE80)}) {
+    return Row(
+      children: [
+        Icon(icon, color: color, size: 22),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 15),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final profiles = _healthProfiles;
+    final profile = _selectedProfile;
+    return BgScaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        title: const Text('Küresel Güvenlik Araçları'),
+      ),
+      child: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          glassCard(
+            borderColor: _impactAlertActive ? Colors.redAccent : const Color(0xFF2AA8A8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _title(Icons.car_crash, 'Otomatik Trafik Kazası & Sert Düşme Algılama'),
+                const SizedBox(height: 6),
+                Text(
+                  _accelEnabled
+                      ? 'İvmeölçer aktif • Anlık kuvvet: ${_currentG.toStringAsFixed(2)}G • Eşik: 3.0G'
+                      : 'İvmeölçer kapalı. Yüksek G çarpmasında 15 saniyelik iptal sayacı açılır.',
+                  style: const TextStyle(fontSize: 12, color: Colors.white70),
+                ),
+                if (_impactAlertActive) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.redAccent.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.redAccent),
+                    ),
+                    child: Column(
+                      children: [
+                        const Text(
+                          '🚨 YÜKSEK ÇARPMA / DÜŞME ALGILANDI',
+                          style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Otomatik SOS gönderimine: $_impactRemaining saniye',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                        ),
+                        const SizedBox(height: 8),
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF4ADE80),
+                            foregroundColor: Colors.black,
+                          ),
+                          onPressed: _cancelImpact,
+                          icon: const Icon(Icons.check_circle),
+                          label: const Text('İptal Et (Güvendeyim)', style: TextStyle(fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _accelEnabled ? Colors.redAccent : const Color(0xFF2AA8A8),
+                    foregroundColor: _accelEnabled ? Colors.white : Colors.black,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: _toggleAccidentDetection,
+                  icon: Icon(_accelEnabled ? Icons.stop_circle : Icons.sensors),
+                  label: Text(
+                    _accelEnabled ? 'Kaza / Düşme Algılamayı Durdur' : 'Kaza / Düşme Algılamayı Başlat',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          glassCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _title(Icons.timer, 'Zamanlayıcılı Güvenlik Nöbeti (Check-In Timer)'),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final m in const [5, 15, 30, 60])
+                      ChoiceChip(
+                        label: Text('$m dk'),
+                        selected: _checkInMinutes == m,
+                        selectedColor: const Color(0xFF2AA8A8),
+                        labelStyle: TextStyle(
+                          color: _checkInMinutes == m ? Colors.black : Colors.white,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        onSelected: _checkInActive
+                            ? null
+                            : (_) => setState(() => _checkInMinutes = m),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Center(
+                  child: Text(
+                    _checkInActive ? _formatDuration(_checkInRemaining) : _formatDuration(_checkInMinutes * 60),
+                    style: TextStyle(
+                      fontSize: 34,
+                      fontWeight: FontWeight.bold,
+                      color: _checkInActive ? const Color(0xFF4ADE80) : Colors.white70,
+                      letterSpacing: 2,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _checkInActive
+                      ? 'Süre dolduğunda "Güvendeyim" denmezse otomatik SOS gönderilir.'
+                      : 'Nöbet süresini seçip başlatın. Süre dolunca otomatik SOS gönderilir.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 11, color: Colors.white70),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF2AA8A8),
+                          foregroundColor: Colors.black,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onPressed: _startCheckInTimer,
+                        icon: const Icon(Icons.play_arrow),
+                        label: Text(_checkInActive ? 'Yeniden Başlat' : 'Nöbeti Başlat', style: const TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF4ADE80),
+                          foregroundColor: Colors.black,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onPressed: _checkInActive ? _confirmCheckInSafe : null,
+                        icon: const Icon(Icons.verified_user),
+                        label: const Text('Güvendeyim', style: TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          glassCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _title(Icons.wifi_tethering, 'Yerel Ağ Kamera Tarayıcısı (Auto IP/RTSP Scanner)'),
+                const SizedBox(height: 6),
+                const Text(
+                  'Wi-Fi alt ağındaki açık 554 (RTSP) ve 80/8080 (HTTP/MJPEG) kamera portlarını tarayın ve bulunan kameraları tek tıkla listeye ekleyin.',
+                  style: TextStyle(fontSize: 12, color: Colors.white70),
+                ),
+                const SizedBox(height: 10),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2AA8A8),
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => LocalNetworkScannerScreen(onAddItem: widget.onAddItem),
+                    ),
+                  ),
+                  icon: const Icon(Icons.radar),
+                  label: const Text('Yerel Ağ Kamera Tarayıcısını Aç', style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          glassCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _title(Icons.emergency, 'Ülkeye Göre Acil Numaralar & Çok Dilli Sağlık Kartı'),
+                const SizedBox(height: 6),
+                Text(
+                  _detectingCountry
+                      ? 'Bulunulan ülke algılanıyor...'
+                      : 'Algılanan Ülke: ${_country.name} • $_countrySource',
+                  style: const TextStyle(fontSize: 12, color: Colors.white70),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<EmergencyCountry>(
+                        initialValue: _country,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Ülke Seçimi',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        items: [
+                          for (final c in emergencyCountries)
+                            DropdownMenuItem(
+                              value: c,
+                              child: Text(
+                                '${c.name} (${c.code})',
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ),
+                        ],
+                        onChanged: (value) {
+                          if (value != null) {
+                            setState(() {
+                              _country = value;
+                              _countrySource = 'Manual seçim';
+                            });
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      tooltip: 'Ülkeyi Yeniden Algıla',
+                      style: IconButton.styleFrom(backgroundColor: const Color(0xFF2AA8A8), foregroundColor: Colors.black),
+                      onPressed: _detectingCountry ? null : _detectCountry,
+                      icon: const Icon(Icons.my_location),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.redAccent,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onPressed: () => _callNumber(_country.police),
+                        icon: const Icon(Icons.local_police),
+                        label: Text(
+                          'Polis: ${_country.police}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF2AA8A8),
+                          foregroundColor: Colors.black,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onPressed: () => _callNumber(_country.ambulance),
+                        icon: const Icon(Icons.medical_services),
+                        label: Text(
+                          'Ambulans: ${_country.ambulance}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (profiles.length > 1)
+                  DropdownButtonFormField<int>(
+                    initialValue: _profileIndex.clamp(0, profiles.length - 1),
+                    decoration: const InputDecoration(
+                      labelText: 'Sağlık Kartı Profili',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: [
+                      for (var i = 0; i < profiles.length; i++)
+                        DropdownMenuItem(value: i, child: Text(profiles[i].name)),
+                    ],
+                    onChanged: (v) => setState(() => _profileIndex = v ?? 0),
+                  ),
+                if (profiles.length > 1) const SizedBox(height: 8),
+                Text(
+                  profile == null
+                      ? 'Kayıtlı sağlık profili bulunamadı. Kimlik & Kart (14) bölümünden bilgi ekleyebilirsiniz.'
+                      : 'Sağlık profili: ${profile.name}',
+                  style: const TextStyle(fontSize: 11, color: Colors.white70),
+                ),
+                const SizedBox(height: 8),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF4ADE80),
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => EmergencyHealthCardScreen(
+                        profile: profile,
+                        country: _country,
+                        initialLanguage: _country.languageCode,
+                      ),
+                    ),
+                  ),
+                  icon: const Icon(Icons.health_and_safety),
+                  label: const Text(
+                    'Çok Dilli Acil Sağlık Kartını Tam Ekran Göster',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 60),
+        ],
+      ),
+    );
+  }
+}
+
+class EmergencyHealthCardScreen extends StatefulWidget {
+  final RegisteredItem? profile;
+  final EmergencyCountry country;
+  final String initialLanguage;
+
+  const EmergencyHealthCardScreen({
+    super.key,
+    required this.profile,
+    required this.country,
+    required this.initialLanguage,
+  });
+
+  @override
+  State<EmergencyHealthCardScreen> createState() => _EmergencyHealthCardScreenState();
+}
+
+class _EmergencyHealthCardScreenState extends State<EmergencyHealthCardScreen> {
+  late String _lang;
+
+  @override
+  void initState() {
+    super.initState();
+    _lang = const ['de', 'tr', 'en'].contains(widget.initialLanguage)
+        ? widget.initialLanguage
+        : 'en';
+  }
+
+  static const Map<String, Map<String, String>> _texts = {
+    'de': {
+      'title': 'NOTFALL-GESUNDHEITSKARTE',
+      'name': 'Name',
+      'blood': 'Blutgruppe',
+      'allergy': 'Allergien / Chronische Krankheiten / Medikamente',
+      'contacts': 'Notfallkontakte',
+      'emergency': 'Notrufnummern',
+      'none': 'Keine Angabe',
+      'police': 'Polizei',
+      'ambulance': 'Krankenwagen',
+      'note': 'Bitte im Notfall diese Karte dem Rettungsdienst zeigen.',
+    },
+    'tr': {
+      'title': 'ACİL SAĞLIK KARTI',
+      'name': 'Ad Soyad',
+      'blood': 'Kan Grubu',
+      'allergy': 'Alerji / Kronik Hastalık / İlaçlar',
+      'contacts': 'Acil İletişim',
+      'emergency': 'Acil Numaralar',
+      'none': 'Bilgi girilmedi',
+      'police': 'Polis',
+      'ambulance': 'Ambulans',
+      'note': 'Acil durumda lütfen bu kartı sağlık görevlilerine gösterin.',
+    },
+    'en': {
+      'title': 'EMERGENCY HEALTH CARD',
+      'name': 'Full Name',
+      'blood': 'Blood Type',
+      'allergy': 'Allergies / Chronic Conditions / Medications',
+      'contacts': 'Emergency Contacts',
+      'emergency': 'Emergency Numbers',
+      'none': 'Not provided',
+      'police': 'Police',
+      'ambulance': 'Ambulance',
+      'note': 'Please show this card to emergency responders.',
+    },
+  };
+
+  Future<void> _call(String number) async {
+    final clean = number.replaceAll(RegExp(r'[^0-9+]'), '');
+    if (clean.isEmpty) return;
+    try {
+      await launchUrl(Uri(scheme: 'tel', path: clean), mode: LaunchMode.externalApplication);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = _texts[_lang]!;
+    final profile = widget.profile;
+    final info = profile != null ? parseExtraInfo(profile.extraInfo) : <String, String>{};
+    final name = profile == null
+        ? ''
+        : pickExtraValue(info, const ['Ad Soyad']).isNotEmpty
+            ? pickExtraValue(info, const ['Ad Soyad'])
+            : profile.name;
+    final blood = pickExtraValue(info, const ['Kan Grubu']);
+    final allergy = pickExtraValue(info, const [
+      'Alerji / Kronik Hastalık / İlaçlar',
+      'Alerji/İlaçlar',
+      'Alerji',
+      'İlaçlar',
+    ]);
+    final contacts = <(String, String)>[];
+    void addContact(String label, String numberKey, String nameKey) {
+      final number = pickExtraValue(info, [numberKey]);
+      if (number.isNotEmpty) {
+        final contactName = pickExtraValue(info, [nameKey]);
+        contacts.add((contactName.isNotEmpty ? '$contactName ($label)' : label, number));
+      }
+    }
+
+    addContact('Baba', 'Baba Telefonu', 'Baba Adı');
+    addContact('Anne', 'Anne Telefonu', 'Anne Adı');
+    addContact('Doktor', 'Doktor Telefonu', 'Doktor Adı / Kliniği');
+    if (contacts.isEmpty && profile != null && profile.rtspOrPhone.trim().isNotEmpty) {
+      contacts.add(('Acil İletişim', profile.rtspOrPhone.trim()));
+    }
+
+    final country = widget.country;
+    final values = {
+      'name': name,
+      'blood': blood,
+      'allergy': allergy,
+    };
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF7F1D1D),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF7F1D1D),
+        foregroundColor: Colors.white,
+        title: Text(t['title']!, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                ChoiceChip(
+                  label: const Text('DE'),
+                  selected: _lang == 'de',
+                  selectedColor: Colors.white,
+                  labelStyle: TextStyle(color: _lang == 'de' ? Colors.red.shade900 : Colors.white, fontWeight: FontWeight.bold),
+                  onSelected: (_) => setState(() => _lang = 'de'),
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: const Text('TR'),
+                  selected: _lang == 'tr',
+                  selectedColor: Colors.white,
+                  labelStyle: TextStyle(color: _lang == 'tr' ? Colors.red.shade900 : Colors.white, fontWeight: FontWeight.bold),
+                  onSelected: (_) => setState(() => _lang = 'tr'),
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: const Text('EN'),
+                  selected: _lang == 'en',
+                  selectedColor: Colors.white,
+                  labelStyle: TextStyle(color: _lang == 'en' ? Colors.red.shade900 : Colors.white, fontWeight: FontWeight.bold),
+                  onSelected: (_) => setState(() => _lang = 'en'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: Colors.red.shade900, width: 4),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.medical_information, color: Colors.red.shade800, size: 34),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          t['title']!,
+                          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Colors.red.shade900),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  _field(t['name']!, values['name']!.isEmpty ? t['none']! : values['name']!),
+                  _field(t['blood']!, values['blood']!.isEmpty ? t['none']! : values['blood']!, highlight: true),
+                  _field(t['allergy']!, values['allergy']!.isEmpty ? t['none']! : values['allergy']!),
+                  const SizedBox(height: 8),
+                  Text(t['contacts']!, style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red.shade900, fontSize: 14)),
+                  const SizedBox(height: 6),
+                  if (contacts.isEmpty)
+                    Text(t['none']!, style: const TextStyle(color: Colors.black54))
+                  else
+                    for (final c in contacts)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${c.$1}: ${c.$2}',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.black87),
+                              ),
+                            ),
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.red.shade700,
+                                foregroundColor: Colors.white,
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              onPressed: () => _call(c.$2),
+                              icon: const Icon(Icons.call, size: 16),
+                              label: const Text('Ara', style: TextStyle(fontSize: 11)),
+                            ),
+                          ],
+                        ),
+                      ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white38),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '${t['emergency']!} — ${country.name}',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: Colors.red.shade900,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                          ),
+                          onPressed: () => _call(country.police),
+                          icon: const Icon(Icons.local_police),
+                          label: Text(
+                            '${t['police']!}\n${country.police}',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: Colors.red.shade900,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                          ),
+                          onPressed: () => _call(country.ambulance),
+                          icon: const Icon(Icons.medical_services),
+                          label: Text(
+                            '${t['ambulance']!}\n${country.ambulance}',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    t['note']!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 11, color: Colors.white70),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _field(String label, String value, {bool highlight = false}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red.shade900, fontSize: 13)),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: highlight ? 24 : 17,
+              fontWeight: highlight ? FontWeight.w900 : FontWeight.w600,
+              color: Colors.black87,
+            ),
+          ),
+          const Divider(),
+        ],
+      ),
     );
   }
 }

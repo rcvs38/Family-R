@@ -2,21 +2,48 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:record/record.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:path_provider/path_provider.dart';
+import 'evidence_storage.dart';
+import 'localization.dart';
 import 'models.dart';
+
+/// A remote device command delivered through the family SOS channel.
+class DeviceCommand {
+  final String targetItemId;
+  final String command;
+  final String message;
+
+  const DeviceCommand({
+    required this.targetItemId,
+    required this.command,
+    this.message = '',
+  });
+}
 
 /// Supabase cloud layer: phone-OTP auth, per-user family codes,
 /// item sync, walkie realtime, SOS alerts.
 class CloudService {
-  static const String url = 'https://supabase.co';
-  static const String publishableKey = 'sb_publishable_ZuV68jLDhpwRkbnJ2iqD5Q_lxIkmLoO';
+  static const String url = String.fromEnvironment(
+    'SUPABASE_URL',
+    defaultValue: 'https://supabase.co',
+  );
+  static const String publishableKey = String.fromEnvironment(
+    'SUPABASE_ANON_KEY',
+    defaultValue: 'sb_publishable_ZuV68jLDhpwRkbnJ2iqD5Q_lxIkmLoO',
+  );
   static bool initialized = false;
+
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
 
   static RealtimeChannel? _walkieChannel;
   static RealtimeChannel? _sosChannel;
@@ -31,6 +58,45 @@ class CloudService {
   }
 
   static SupabaseClient get client => Supabase.instance.client;
+
+  // ------------------------------------------------------------------
+  // Secure local persistence (FlutterSecureStorage)
+  // ------------------------------------------------------------------
+
+  static Future<void> saveIdentitySecure(String itemId, Map<String, String> data) async {
+    try {
+      await _secureStorage.write(
+        key: 'family_r_identity_$itemId',
+        value: jsonEncode(data),
+      );
+    } catch (_) {}
+  }
+
+  static Future<Map<String, String>?> loadIdentitySecure(String itemId) async {
+    try {
+      final raw = await _secureStorage.read(key: 'family_r_identity_$itemId');
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      return decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> saveTrackHistorySecure(String itemId, String json) async {
+    try {
+      await _secureStorage.write(key: 'family_r_track_$itemId', value: json);
+    } catch (_) {}
+  }
+
+  static Future<String?> loadTrackHistorySecure(String itemId) async {
+    try {
+      return await _secureStorage.read(key: 'family_r_track_$itemId');
+    } catch (_) {
+      return null;
+    }
+  }
 
   // ------------------------------------------------------------------
   // Authentication (Supabase phone OTP)
@@ -176,10 +242,14 @@ class CloudService {
     if (familyCode.isEmpty) return [];
     try {
       final res = await client.from('family_items').select().eq('family_code', familyCode);
-      return (res as List).map((j) => RegisteredItem(
-        id: (j as Map)['id'].toString(),
-        name: j['name'] ?? '',
-        category: ItemCategory.values[j['category'] ?? 0],
+      return (res as List).map((j) {
+        final rawName = (j as Map)['name']?.toString() ?? '';
+        return RegisteredItem(
+        id: j['id'].toString(),
+        name: isLegacyIndoorCameraTitle(rawName)
+            ? AppLocalizations.instance.t('default_ev_ici_camera_name')
+            : rawName,
+        category: ItemCategory.values[(j['category'] as num? ?? 0).toInt().clamp(0, ItemCategory.values.length - 1)],
         subtitle: j['subtitle'] ?? '',
         status: j['status'] ?? 'Çevrimiçi',
         lat: (j['lat'] as num?)?.toDouble() ?? 50.1109,
@@ -189,7 +259,8 @@ class CloudService {
         extraInfo: j['extra_info'] ?? '',
         guardMode: j['guard_mode'] ?? false,
         speedLimit: (j['speed_limit'] as num?)?.toDouble() ?? 130,
-      )).toList();
+      );
+      }).toList();
     } catch (_) {
       return [];
     }
@@ -232,8 +303,26 @@ class CloudService {
     }
   }
 
-  /// Subscribes to SOS alerts for the current family.
-  static Future<void> startSosRealtime(void Function(String sender, String note) onSos) async {
+  static DeviceCommand? parseDeviceCommandNote(String? note) {
+    if (note == null || !note.startsWith('DEVICE_CMD:')) return null;
+    try {
+      final decoded = jsonDecode(note.substring('DEVICE_CMD:'.length));
+      if (decoded is! Map) return null;
+      return DeviceCommand(
+        targetItemId: decoded['target']?.toString() ?? '',
+        command: decoded['cmd']?.toString() ?? '',
+        message: decoded['message']?.toString() ?? '',
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Subscribes to SOS alerts and remote device commands for the current family.
+  static Future<void> startSosRealtime(
+    void Function(String sender, String note) onSos, {
+    void Function(DeviceCommand command)? onDeviceCommand,
+  }) async {
     if (!initialized) return;
     final familyCode = await ensureFamilyCode();
     if (familyCode.isEmpty) return;
@@ -247,7 +336,13 @@ class CloudService {
         final rec = payload.newRecord;
         final senderId = rec['sender_id'] as String?;
         if (senderId != null && senderId == currentUserId) return;
-        onSos(rec['sender_name'] as String? ?? 'Aile Üyesi', rec['note'] as String? ?? 'SOS');
+        final note = rec['note'] as String? ?? 'SOS';
+        final command = parseDeviceCommandNote(note);
+        if (command != null) {
+          onDeviceCommand?.call(command);
+          return;
+        }
+        onSos(rec['sender_name'] as String? ?? 'Aile Üyesi', note);
       },
     );
     _sosChannel!.subscribe();
@@ -266,7 +361,7 @@ class CloudService {
   }
 
   // ------------------------------------------------------------------
-  // SOS
+  // SOS & remote device commands
   // ------------------------------------------------------------------
 
   /// Sends a real SOS alert to the whole family (insert into sos_alerts,
@@ -281,6 +376,65 @@ class CloudService {
         'sender_id': currentUserId,
         'sender_name': senderName,
         'note': note,
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Sends a remote anti-theft command (ALARM / LOCK) to a family device
+  /// through the `sos_alerts` table (delivered instantly via Realtime).
+  static Future<bool> sendDeviceCommand({
+    required String targetItemId,
+    required String command,
+    String message = '',
+  }) async {
+    if (!initialized) return false;
+    final familyCode = await ensureFamilyCode();
+    if (familyCode.isEmpty) return false;
+    final payload = jsonEncode({
+      'target': targetItemId,
+      'cmd': command,
+      'message': message,
+    });
+    try {
+      await client.from('sos_alerts').insert({
+        'family_code': familyCode,
+        'sender_id': currentUserId,
+        'sender_name': 'DEVICE_CMD',
+        'note': 'DEVICE_CMD:$payload',
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Removes a registered family item/device remotely from Supabase.
+  static Future<bool> deleteFamilyItem(String itemId) async {
+    if (!initialized) return false;
+    try {
+      await client.from('family_items').delete().eq('id', itemId);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Sends an admin broadcast announcement (or loud alarm) to the whole family.
+  static Future<bool> sendBroadcast(String message, {bool alarm = false}) async {
+    if (!initialized) return false;
+    final familyCode = await ensureFamilyCode();
+    if (familyCode.isEmpty) return false;
+    final clean = message.trim();
+    if (clean.isEmpty) return false;
+    try {
+      await client.from('sos_alerts').insert({
+        'family_code': familyCode,
+        'sender_id': currentUserId,
+        'sender_name': alarm ? 'YÖNETİCİ ALARMI' : 'YÖNETİCİ DUYURUSU',
+        'note': '${alarm ? 'BROADCAST_ALARM' : 'BROADCAST'}:$clean',
       });
       return true;
     } catch (_) {
@@ -336,20 +490,52 @@ class WalkieService {
   }
 }
 
-const String _testStreamUrl = 'https://mux.dev';
+// Working HLS test streams (full URLs, not truncated hosts).
+const String _testStreamUrl = 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
+const String _backupStreamUrl =
+    'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8';
+
+enum _StreamKind { media, mjpeg }
 
 String? _normalizeStreamUrl(String raw) {
   final value = raw.trim();
   if (value.isEmpty) return null;
+  if (value.length > 4096) return null;
+  final lower = value.toLowerCase();
+  if (lower.startsWith('javascript:') ||
+      lower.startsWith('file:') ||
+      lower.startsWith('data:') ||
+      lower.startsWith('vbscript:') ||
+      lower.startsWith('content:') ||
+      lower.startsWith('intent:')) {
+    return null;
+  }
   final uri = Uri.tryParse(value);
   if (uri == null || !uri.hasAuthority || uri.host.isEmpty) return null;
   final scheme = uri.scheme.toLowerCase();
-  if (scheme != 'http' && scheme != 'https' && scheme != 'rtsp') return null;
+  if (scheme != 'http' && scheme != 'https' && scheme != 'rtsp' && scheme != 'rtsps') {
+    return null;
+  }
   return value;
 }
 
-/// Live camera player. Invalid links (e.g. phone numbers) automatically fall
-/// back to the test live stream and can be edited from the screen.
+bool _looksLikeMjpeg(String raw) {
+  final lower = raw.toLowerCase();
+  if (lower.contains('.m3u8')) return false;
+  if (lower.startsWith('rtsp://') || lower.startsWith('rtsps://')) return false;
+  return lower.contains('mjpg') ||
+      lower.contains('mjpeg') ||
+      lower.contains('multipart') ||
+      lower.contains('axis-cgi/mjpg') ||
+      lower.contains('video.cgi') ||
+      lower.endsWith('/video') ||
+      lower.contains('/video?') ||
+      lower.contains('mjpeg-stream');
+}
+
+/// Live camera player. Supports RTSP, HLS (.m3u8), MJPEG and HTTP camera
+/// streams. Invalid links (e.g. phone numbers) automatically fall back to the
+/// Mux HLS test stream and then to the Apple HLS backup stream.
 class LiveCameraPlayerScreen extends StatefulWidget {
   final String title;
   final String streamUrl;
@@ -370,78 +556,288 @@ class LiveCameraPlayerScreen extends StatefulWidget {
 class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
   late final Player _player;
   late final VideoController _controller;
-  late String _streamUrl;
-  bool _isTestStream = false;
+  final GlobalKey _captureKey = GlobalKey();
+  List<String> _candidates = [];
+  int _candidateIndex = 0;
+  int _attemptToken = 0;
+  int _mjpegRestarts = 0;
+  String? _editedUrl;
+  _StreamKind _kind = _StreamKind.media;
   bool _opening = true;
   String? _error;
+  String? _statusMessage;
+  bool _muted = false;
+  bool _snapshotBusy = false;
   Timer? _loadingTimer;
+  Timer? _fallbackTimer;
   StreamSubscription<String>? _errorSub;
   StreamSubscription<bool>? _playingSub;
 
-  String _resolve(String raw) => _normalizeStreamUrl(raw) ?? _testStreamUrl;
+  String get _activeUrl =>
+      _candidates.isNotEmpty && _candidateIndex < _candidates.length
+          ? _candidates[_candidateIndex]
+          : _testStreamUrl;
+
+  String? get _userUrl => _normalizeStreamUrl(_editedUrl ?? widget.streamUrl);
+
+  bool get _isFallbackStream =>
+      _activeUrl == _testStreamUrl || _activeUrl == _backupStreamUrl;
+
+  void _prepareCandidates() {
+    final user = _userUrl;
+    final list = <String>[
+      ?user,
+      _testStreamUrl,
+      _backupStreamUrl,
+    ];
+    final seen = <String>{};
+    _candidates = list.where(seen.add).toList();
+    _candidateIndex = 0;
+    _mjpegRestarts = 0;
+  }
 
   @override
   void initState() {
     super.initState();
     _player = Player();
     _controller = VideoController(_player);
-    _errorSub = _player.stream.error.listen((err) {
-      if (!mounted) return;
-      setState(() {
-        _error = err;
-        _opening = false;
-      });
+    _prepareCandidates();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _startCurrent();
     });
-    _playingSub = _player.stream.playing.listen((playing) {
-      if (!mounted) return;
-      if (playing) {
-        setState(() {
-          _error = null;
-          _opening = false;
-        });
-      }
-    });
-    _isTestStream = _normalizeStreamUrl(widget.streamUrl) == null;
-    _streamUrl = _resolve(widget.streamUrl);
-    _openStream(_streamUrl, updateState: false);
   }
 
-  void _openStream(String url, {bool updateState = true}) {
+  Future<bool> _probeIsMjpeg(String url) async {
+    if (_looksLikeMjpeg(url)) return true;
+    final uri = Uri.tryParse(url);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return false;
+    if (url.toLowerCase().contains('.m3u8')) return false;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+    try {
+      final cleanUri = uri.userInfo.isNotEmpty ? uri.replace(userInfo: '') : uri;
+      final req = await client.getUrl(cleanUri).timeout(const Duration(seconds: 3));
+      req.headers.set(HttpHeaders.acceptHeader, '*/*');
+      if (uri.userInfo.isNotEmpty) {
+        req.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Basic ${base64Encode(utf8.encode(uri.userInfo))}',
+        );
+      }
+      final res = await req.close().timeout(const Duration(seconds: 3));
+      final ct = res.headers.contentType;
+      final mime = ct?.mimeType.toLowerCase() ?? '';
+      final subtype = ct?.subType.toLowerCase() ?? '';
+      final sub = res.listen(null);
+      unawaited(sub.cancel());
+      client.close(force: true);
+      if (mime == 'multipart' || subtype.contains('x-mixed-replace')) return true;
+      if (mime.startsWith('image/')) return true;
+      return false;
+    } catch (_) {
+      client.close(force: true);
+      return false;
+    }
+  }
+
+  Future<void> _startCurrent() async {
+    if (!mounted) return;
     _loadingTimer?.cancel();
-    if (updateState) {
+    _fallbackTimer?.cancel();
+    _errorSub?.cancel();
+    _playingSub?.cancel();
+    final token = ++_attemptToken;
+    setState(() {
+      _opening = true;
+      _error = null;
+      _statusMessage = null;
+      _kind = _StreamKind.media;
+    });
+    final url = _activeUrl;
+    var kind = _looksLikeMjpeg(url) ? _StreamKind.mjpeg : _StreamKind.media;
+    if (kind == _StreamKind.media &&
+        (url.startsWith('http://') || url.startsWith('https://'))) {
+      final isMjpeg = await _probeIsMjpeg(url);
+      if (token != _attemptToken || !mounted) return;
+      if (isMjpeg) kind = _StreamKind.mjpeg;
+    }
+    if (token != _attemptToken || !mounted) return;
+    if (kind == _StreamKind.mjpeg) {
+      try { await _player.stop(); } catch (_) {}
+      if (token != _attemptToken || !mounted) return;
+      setState(() => _kind = _StreamKind.mjpeg);
+      _loadingTimer = Timer(const Duration(seconds: 12), () {
+        if (mounted && token == _attemptToken && _opening) {
+          _handleFailure('MJPEG akışı zaman aşımına uğradı.');
+        }
+      });
+      return;
+    }
+    _errorSub = _player.stream.error.listen((err) {
+      if (token != _attemptToken) return;
+      _handleFailure(err);
+    });
+    _playingSub = _player.stream.playing.listen((playing) {
+      if (token != _attemptToken) return;
+      if (playing && mounted) {
+        _loadingTimer?.cancel();
+        if (_opening || _error != null || _statusMessage != null) {
+          setState(() {
+            _error = null;
+            _opening = false;
+            _statusMessage = null;
+          });
+        }
+      }
+    });
+    try {
+      await _player.open(Media(url), play: true);
+    } catch (e) {
+      if (token == _attemptToken) _handleFailure(e.toString());
+      return;
+    }
+    if (token != _attemptToken) return;
+    _loadingTimer = Timer(const Duration(seconds: 12), () {
+      if (mounted && token == _attemptToken && _opening) {
+        _handleFailure('Yayın zaman aşımına uğradı.');
+      }
+    });
+  }
+
+  void _handleFailure(String reason) {
+    if (!mounted) return;
+    _loadingTimer?.cancel();
+    _fallbackTimer?.cancel();
+    _errorSub?.cancel();
+    _playingSub?.cancel();
+    _attemptToken++;
+    if (_candidateIndex < _candidates.length - 1) {
+      _candidateIndex++;
       setState(() {
         _opening = true;
         _error = null;
+        _statusMessage = 'Akış açılamadı, yedek akışa geçiliyor...';
+      });
+      _fallbackTimer = Timer(const Duration(milliseconds: 400), () {
+        if (mounted) _startCurrent();
       });
     } else {
-      _opening = true;
-      _error = null;
+      try { _player.stop(); } catch (_) {}
+      setState(() {
+        _kind = _StreamKind.media;
+        _opening = false;
+        _error = 'Yayın açılamadı. Linki düzenleyin veya yeniden deneyin.';
+        _statusMessage = null;
+      });
     }
-    _player.open(Media(url), play: true);
-    _loadingTimer = Timer(const Duration(seconds: 12), () {
-      if (mounted && _opening) {
-        setState(() => _opening = false);
+  }
+
+  void _onMjpegFrame(int token) {
+    if (!mounted || token != _attemptToken) return;
+    _loadingTimer?.cancel();
+    if (_opening || _error != null || _statusMessage != null) {
+      setState(() {
+        _opening = false;
+        _error = null;
+        _statusMessage = null;
+      });
+    }
+  }
+
+  void _onMjpegError(int token) {
+    if (!mounted || token != _attemptToken) return;
+    _handleFailure('MJPEG akışına bağlanılamadı.');
+  }
+
+  Future<void> _retry() async {
+    _prepareCandidates();
+    await _startCurrent();
+  }
+
+  Future<void> _toggleMute() async {
+    final next = !_muted;
+    try {
+      await _player.setVolume(next ? 0 : 100);
+    } catch (_) {}
+    if (mounted) setState(() => _muted = next);
+  }
+
+  Future<void> _takeEvidenceSnapshot() async {
+    final item = widget.item;
+    if (item == null || _snapshotBusy) return;
+    setState(() => _snapshotBusy = true);
+    try {
+      final boundary = _captureKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary == null) throw StateError('Kamera görüntüsü hazır değil.');
+      final image = await boundary.toImage(pixelRatio: 2.0);
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData == null) throw StateError('Görüntü kodlanamadı.');
+      final saved = await EvidenceStorage.saveBoth(
+        byteData.buffer.asUint8List(),
+        '${item.id}_kanit_${DateTime.now().millisecondsSinceEpoch}.png',
+        mimeType: 'image/png',
+      );
+      setExtraInfoValue(item, 'Kanıt Fotoğrafı', saved.appPath);
+      setExtraInfoValue(item, 'Kanıt İndirme Yolu', saved.downloadPath);
+      await widget.onSave?.call();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Kanıt fotoğrafı çekildi: ${saved.downloadPath}')),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Kanıt fotoğrafı çekilemedi: $e')),
+        );
       }
-    });
+    } finally {
+      if (mounted) setState(() => _snapshotBusy = false);
+    }
   }
 
   Future<void> _editLink() async {
-    final initial = (widget.item?.rtspOrPhone.isNotEmpty ?? false)
-        ? widget.item!.rtspOrPhone
-        : widget.streamUrl;
-    final ctrl = TextEditingController(text: initial);
+    final initial = (_editedUrl ?? widget.item?.rtspOrPhone ?? widget.streamUrl).trim();
+    final ctrl = TextEditingController(
+      text: _userUrl != null ? initial : '',
+    );
     final result = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF0E2923),
         title: const Text('Kamera Linki Düzenle', style: TextStyle(color: Color(0xFF4ADE80))),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          keyboardType: TextInputType.url,
-          decoration: const InputDecoration(
-            labelText: 'RTSP / HTTP / HTTPS Kamera Linki',
-            hintText: 'rtsp://admin:1234@192.168.1.50:554/stream1',
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'RTSP / HLS / MJPEG / HTTP Kamera Linki',
+                  hintText: 'rtsp://admin:1234@192.168.1.50:554/stream1',
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Desteklenen formatlar: rtsp://..., https://....m3u8 (HLS), http://.../mjpg (MJPEG)',
+                style: TextStyle(fontSize: 11, color: Colors.white70),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                children: [
+                  TextButton(
+                    onPressed: () => ctrl.text = _testStreamUrl,
+                    child: const Text('Mux HLS Test', style: TextStyle(fontSize: 12)),
+                  ),
+                  TextButton(
+                    onPressed: () => ctrl.text = _backupStreamUrl,
+                    child: const Text('Apple HLS Yedek', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
         actions: [
@@ -456,32 +852,52 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
     );
     ctrl.dispose();
     if (result == null || !mounted) return;
+    final trimmed = result.trim();
+    if (trimmed.isNotEmpty && _normalizeStreamUrl(trimmed) == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Zararlı veya geçersiz kamera linki engellendi (javascript/file kullanılamaz).'),
+        ),
+      );
+      return;
+    }
+    _editedUrl = trimmed;
     if (widget.item != null) {
-      widget.item!.rtspOrPhone = result;
+      widget.item!.rtspOrPhone = trimmed;
       try {
         await widget.onSave?.call();
       } catch (_) {}
     }
     if (!mounted) return;
-    final resolved = _resolve(result);
-    setState(() {
-      _streamUrl = resolved;
-      _isTestStream = _normalizeStreamUrl(result) == null;
-    });
-    _openStream(resolved);
+    _prepareCandidates();
+    await _startCurrent();
   }
 
   @override
   void dispose() {
     _loadingTimer?.cancel();
+    _fallbackTimer?.cancel();
     _errorSub?.cancel();
     _playingSub?.cancel();
     _player.dispose();
     super.dispose();
   }
 
+  Widget _buildVideoSurface(int token) {
+    if (_kind == _StreamKind.mjpeg) {
+      return MjpegStreamView(
+        key: ValueKey('$_activeUrl-$token-$_mjpegRestarts'),
+        url: _activeUrl,
+        onFrame: () => _onMjpegFrame(token),
+        onError: () => _onMjpegError(token),
+      );
+    }
+    return Video(controller: _controller);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final token = _attemptToken;
     return BgScaffold(
       appBar: AppBar(backgroundColor: Colors.transparent, title: Text(widget.title)),
       child: SingleChildScrollView(
@@ -494,25 +910,49 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
                 aspectRatio: 16 / 9,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(12),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Video(controller: _controller),
-                      if (_opening)
-                        const Center(child: CircularProgressIndicator(color: Color(0xFF2AA8A8))),
-                      if (_error != null)
-                        Center(
-                          child: Container(
-                            padding: const EdgeInsets.all(8),
-                            color: Colors.black54,
-                            child: Text(
-                              'Yayın açılamadı. Linki düzenleyin veya yeniden deneyin.',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(fontSize: 12, color: Colors.orangeAccent),
+                  child: RepaintBoundary(
+                    key: _captureKey,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ColoredBox(
+                          color: Colors.black,
+                          child: _buildVideoSurface(token),
+                        ),
+                        if (_opening)
+                          const Center(child: CircularProgressIndicator(color: Color(0xFF2AA8A8))),
+                        if (_statusMessage != null && _opening)
+                          Positioned(
+                            left: 8,
+                            right: 8,
+                            bottom: 8,
+                            child: Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: Colors.black54,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                _statusMessage!,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontSize: 11, color: Colors.orangeAccent),
+                              ),
                             ),
                           ),
-                        ),
-                    ],
+                        if (_error != null)
+                          Center(
+                            child: Container(
+                              padding: const EdgeInsets.all(8),
+                              color: Colors.black54,
+                              child: Text(
+                                _error!,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontSize: 12, color: Colors.orangeAccent),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -522,41 +962,251 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('● CANLI YAYIN AKIŞI (Donanım Hızlandırmalı)', style: TextStyle(color: Color(0xFF4ADE80), fontWeight: FontWeight.bold)),
+                  Text(
+                    _isFallbackStream
+                        ? '● CANLI TEST YAYINI (${_activeUrl.contains('apple.com') ? 'apple.com HLS YEDEK' : 'mux.dev HLS'})'
+                        : '● CANLI YAYIN AKIŞI (${_kind == _StreamKind.mjpeg ? 'MJPEG' : 'RTSP / HLS / HTTP'})',
+                    style: const TextStyle(color: Color(0xFF4ADE80), fontWeight: FontWeight.bold),
+                  ),
                   const SizedBox(height: 6),
                   Text(
-                    _isTestStream
-                        ? 'Kaynak: Test Canlı Kamera Yayını (HLS/RTSP) - $_testStreamUrl'
-                        : 'Kaynak: $_streamUrl',
+                    _isFallbackStream
+                        ? 'Kaynak: $_activeUrl'
+                        : 'Kaynak: $_activeUrl',
                     style: const TextStyle(fontSize: 12, color: Colors.white70),
                   ),
-                  if (_isTestStream) ...[
+                  if (_userUrl == null || _candidateIndex > 0) ...[
                     const SizedBox(height: 6),
-                    const Text(
-                      'Geçerli bir http/https/rtsp kamera linki bulunamadığı için örnek test akışı başlatıldı.',
-                      style: TextStyle(fontSize: 12, color: Colors.orangeAccent),
+                    Text(
+                      _userUrl == null
+                          ? 'Geçerli bir http/https/rtsp kamera linki bulunamadığı için çalışan test HLS akışı başlatıldı.'
+                          : 'Seçilen kamera akışı açılamadı; otomatik olarak yedek test akışına geçildi.',
+                      style: const TextStyle(fontSize: 12, color: Colors.orangeAccent),
                     ),
                   ],
                 ],
               ),
             ),
             const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2AA8A8),
-                  foregroundColor: Colors.black,
-                  padding: const EdgeInsets.symmetric(vertical: 13),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _error != null ? Colors.orange : const Color(0xFF2AA8A8),
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
+                    onPressed: _opening && _error == null ? null : _retry,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Yeniden Dene', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
                 ),
-                onPressed: _editLink,
-                icon: const Icon(Icons.edit),
-                label: const Text('Kamera Linki Düzenle', style: TextStyle(fontWeight: FontWeight.bold)),
-              ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2AA8A8),
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
+                    onPressed: _editLink,
+                    icon: const Icon(Icons.edit),
+                    label: const Text('Kamera Linki Düzenle', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF4ADE80),
+                      side: const BorderSide(color: Color(0xFF4ADE80)),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    onPressed: _toggleMute,
+                    icon: Icon(_muted ? Icons.volume_off : Icons.volume_up),
+                    label: Text(_muted ? 'Sesi Aç (Dinleme Kapalı)' : 'Ses Dinleme Açık'),
+                  ),
+                ),
+                if (widget.item != null) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF2AA8A8),
+                        side: const BorderSide(color: Color(0xFF2AA8A8)),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      onPressed: _snapshotBusy ? null : _takeEvidenceSnapshot,
+                      icon: _snapshotBusy
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF2AA8A8)),
+                            )
+                          : const Icon(Icons.photo_camera),
+                      label: const Text('Kanıt Fotoğrafı Çek'),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Renders MJPEG multipart/x-mixed-replace HTTP camera streams (and plain
+/// JPEG snapshots) by parsing JPEG SOI/EOI frames from the HTTP byte stream.
+class MjpegStreamView extends StatefulWidget {
+  final String url;
+  final VoidCallback? onFrame;
+  final VoidCallback? onError;
+
+  const MjpegStreamView({
+    super.key,
+    required this.url,
+    this.onFrame,
+    this.onError,
+  });
+
+  @override
+  State<MjpegStreamView> createState() => _MjpegStreamViewState();
+}
+
+class _MjpegStreamViewState extends State<MjpegStreamView> {
+  HttpClient? _client;
+  StreamSubscription<List<int>>? _sub;
+  Timer? _reconnectTimer;
+  Uint8List? _frame;
+  bool _hasFrame = false;
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _connect();
+  }
+
+  int _findSoi(List<int> data, int from) {
+    for (var i = from; i < data.length - 1; i++) {
+      if (data[i] == 0xFF && data[i + 1] == 0xD8) return i;
+    }
+    return -1;
+  }
+
+  int _findEoi(List<int> data, int from) {
+    for (var i = from; i < data.length - 1; i++) {
+      if (data[i] == 0xFF && data[i + 1] == 0xD9) return i;
+    }
+    return -1;
+  }
+
+  Future<void> _connect() async {
+    final gen = ++_generation;
+    _reconnectTimer?.cancel();
+    await _sub?.cancel();
+    _sub = null;
+    _client?.close(force: true);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    _client = client;
+
+    final uri = Uri.tryParse(widget.url);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      widget.onError?.call();
+      return;
+    }
+    try {
+      final cleanUri = uri.userInfo.isNotEmpty ? uri.replace(userInfo: '') : uri;
+      final req = await client.getUrl(cleanUri).timeout(const Duration(seconds: 8));
+      if (uri.userInfo.isNotEmpty) {
+        req.headers.set(
+          HttpHeaders.authorizationHeader,
+          'Basic ${base64Encode(utf8.encode(uri.userInfo))}',
+        );
+      }
+      final res = await req.close().timeout(const Duration(seconds: 8));
+      if (gen != _generation) {
+        client.close(force: true);
+        return;
+      }
+      if (res.statusCode < 200 || res.statusCode >= 400) {
+        throw HttpException('HTTP ${res.statusCode}');
+      }
+      var buffer = <int>[];
+      _sub = res.listen(
+        (chunk) {
+          if (gen != _generation || !mounted) return;
+          buffer.addAll(chunk);
+          var guard = 0;
+          while (guard++ < 60) {
+            final start = _findSoi(buffer, 0);
+            if (start < 0) {
+              if (buffer.length > 2) buffer = buffer.sublist(buffer.length - 2);
+              break;
+            }
+            if (start > 0) buffer = buffer.sublist(start);
+            final end = _findEoi(buffer, 2);
+            if (end < 0) {
+              if (buffer.length > 8 * 1024 * 1024) buffer = <int>[];
+              break;
+            }
+            final frame = Uint8List.fromList(buffer.sublist(0, end + 2));
+            buffer = buffer.sublist(end + 2);
+            if (!mounted || gen != _generation) return;
+            _hasFrame = true;
+            setState(() => _frame = frame);
+            widget.onFrame?.call();
+          }
+          if (buffer.length > 8 * 1024 * 1024) buffer = <int>[];
+        },
+        onError: (_) => _handleClosed(gen, true),
+        onDone: () => _handleClosed(gen, false),
+        cancelOnError: true,
+      );
+    } catch (_) {
+      if (gen == _generation) _handleClosed(gen, true);
+    }
+  }
+
+  void _handleClosed(int gen, bool error) {
+    if (gen != _generation || !mounted) return;
+    if (_hasFrame) {
+      _reconnectTimer?.cancel();
+      _reconnectTimer = Timer(const Duration(seconds: 1), () {
+        if (mounted) _connect();
+      });
+      return;
+    }
+    if (error) widget.onError?.call();
+  }
+
+  @override
+  void dispose() {
+    _reconnectTimer?.cancel();
+    _generation++;
+    _sub?.cancel();
+    _client?.close(force: true);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final frame = _frame;
+    if (frame == null) {
+      return const Center(child: Text('MJPEG akışı bağlanıyor...', style: TextStyle(fontSize: 12)));
+    }
+    return Image.memory(
+      frame,
+      fit: BoxFit.contain,
+      gaplessPlayback: true,
+      filterQuality: FilterQuality.low,
     );
   }
 }

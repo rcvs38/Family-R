@@ -3,13 +3,15 @@ import 'package:material_ui/material_ui.dart';
 class BgScaffold extends StatelessWidget {
   final Widget child;
   final PreferredSizeWidget? appBar;
-  const BgScaffold({super.key, required this.child, this.appBar});
+  final Widget? floatingActionButton;
+  const BgScaffold({super.key, required this.child, this.appBar, this.floatingActionButton});
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: appBar,
+      floatingActionButton: floatingActionButton,
       body: Stack(
         fit: StackFit.expand,
         children: [
@@ -34,7 +36,82 @@ Widget glassCard({required Widget child, EdgeInsets? padding, Color? borderColor
   );
 }
 
-enum ItemCategory { kisi, evIci, evKapisi, araba }
+enum ItemCategory { kisi, evIci, evKapisi, araba, laptopPc, cepTelefonu }
+
+/// Legacy hardcoded title that was previously saved as the default indoor
+/// camera. It is migrated to the localized "Ev İçi Kamera / Innenkamera /
+/// Indoor Camera" name whenever old local data or cloud rows are loaded.
+bool isLegacyIndoorCameraTitle(String name) {
+  final trimmed = name.trim();
+  return trimmed.startsWith('Frankfurt') &&
+      trimmed.toLowerCase().contains('ev içi') &&
+      trimmed.toLowerCase().contains('kamera');
+}
+
+extension ItemCategoryLabels on ItemCategory {
+  String get label {
+    switch (this) {
+      case ItemCategory.kisi:
+        return 'Kişiler';
+      case ItemCategory.evIci:
+        return 'Ev İçi';
+      case ItemCategory.evKapisi:
+        return 'Ev Kapısı';
+      case ItemCategory.araba:
+        return 'Araba';
+      case ItemCategory.laptopPc:
+        return 'Laptop / PC';
+      case ItemCategory.cepTelefonu:
+        return 'Cep Telefonu';
+    }
+  }
+
+  bool get isRemoteDevice =>
+      this == ItemCategory.laptopPc || this == ItemCategory.cepTelefonu;
+}
+
+/// Parses the "Key: Value" lines (newline or pipe separated) stored in
+/// [RegisteredItem.extraInfo].
+Map<String, String> parseExtraInfo(String raw) {
+  final map = <String, String>{};
+  for (final part in raw.split(RegExp(r'\r?\n|\|'))) {
+    final idx = part.indexOf(':');
+    if (idx <= 0) continue;
+    final key = part.substring(0, idx).trim();
+    final value = part.substring(idx + 1).trim();
+    if (key.isNotEmpty && value.isNotEmpty) map[key] = value;
+  }
+  return map;
+}
+
+String pickExtraValue(Map<String, String> info, List<String> keys) {
+  for (final k in keys) {
+    final v = info[k];
+    if (v != null && v.trim().isNotEmpty) return v.trim();
+  }
+  return '';
+}
+
+String encodeExtraInfo(Map<String, String> info) {
+  return info.entries
+      .where((e) => e.key.trim().isNotEmpty && e.value.trim().isNotEmpty)
+      .map((e) => '${e.key.trim()}: ${e.value.trim()}')
+      .join('\n');
+}
+
+String getExtraInfoValue(RegisteredItem item, String key) {
+  return parseExtraInfo(item.extraInfo)[key]?.trim() ?? '';
+}
+
+void setExtraInfoValue(RegisteredItem item, String key, String value) {
+  final info = parseExtraInfo(item.extraInfo);
+  if (value.trim().isEmpty) {
+    info.remove(key);
+  } else {
+    info[key] = value.trim();
+  }
+  item.extraInfo = encodeExtraInfo(info);
+}
 
 class RegisteredItem {
   String id;
@@ -71,12 +148,22 @@ class RegisteredItem {
         'rtspOrPhone': rtspOrPhone, 'extraInfo': extraInfo, 'guardMode': guardMode, 'speedLimit': speedLimit,
       };
 
-  factory RegisteredItem.fromJson(Map<String, dynamic> j) => RegisteredItem(
-        id: j['id'], name: j['name'], category: ItemCategory.values[j['category']],
-        subtitle: j['subtitle'], status: j['status'],
-        lat: (j['lat'] as num).toDouble(), lng: (j['lng'] as num).toDouble(),
-        battery: j['battery'] ?? 100, rtspOrPhone: j['rtspOrPhone'] ?? '',
-        extraInfo: j['extraInfo'] ?? '', guardMode: j['guardMode'] ?? false,
-        speedLimit: (j['speedLimit'] as num?)?.toDouble() ?? 130,
-      );
+  factory RegisteredItem.fromJson(Map<String, dynamic> j) {
+    final rawCategory = (j['category'] as num?)?.toInt() ?? 0;
+    final category = ItemCategory.values[rawCategory.clamp(0, ItemCategory.values.length - 1)];
+    return RegisteredItem(
+      id: j['id'].toString(),
+      name: j['name'] ?? '',
+      category: category,
+      subtitle: j['subtitle'] ?? '',
+      status: j['status'] ?? 'Çevrimiçi',
+      lat: (j['lat'] as num?)?.toDouble() ?? 50.1109,
+      lng: (j['lng'] as num?)?.toDouble() ?? 8.6821,
+      battery: (j['battery'] as num?)?.toInt() ?? 100,
+      rtspOrPhone: j['rtspOrPhone'] ?? '',
+      extraInfo: j['extraInfo'] ?? '',
+      guardMode: j['guardMode'] ?? false,
+      speedLimit: (j['speedLimit'] as num?)?.toDouble() ?? 130,
+    );
+  }
 }
