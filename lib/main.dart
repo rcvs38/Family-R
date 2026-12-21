@@ -10,6 +10,10 @@ import 'remote_device_center.dart';
 import 'admin_update.dart';
 import 'cloud_media.dart';
 import 'teacher_screen.dart';
+import 'setup_wizard.dart';
+import 'auto_gps_discovery.dart';
+import 'family_radar_map.dart';
+import 'security_shield.dart';
 
 /// Version string used throughout the app.
 const String kAppVersion = '9.0.0';
@@ -40,46 +44,351 @@ class HomeHubScreen extends StatefulWidget {
 
 class _HomeHubScreenState extends State<HomeHubScreen> {
   final List<RegisteredItem> _items = [];
-  final int _filter = 0;
+  int _filter = 0;
+  int _selectedCategory = 0;
+  String _familyCode = '';
+
+  static const List<String> _categoryTitles = [
+    'Tümü',
+    'Kişiler',
+    'Ev İçi',
+    'Ev Kapısı',
+    'Araba',
+    'Laptop / PC',
+    'Cep Telefonu',
+  ];
+
+  static const List<ItemCategory?> _categoryMap = [
+    null,
+    ItemCategory.kisi,
+    ItemCategory.evIci,
+    ItemCategory.evKapisi,
+    ItemCategory.araba,
+    ItemCategory.laptopPc,
+    ItemCategory.cepTelefonu,
+  ];
+
+  bool _seeded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFamilyCode();
+    _seedDefaultItemsIfEmpty();
+  }
+
+  Future<void> _loadFamilyCode() async {
+    final code = await CloudService.ensureFamilyCode();
+    if (mounted) setState(() => _familyCode = code);
+  }
+
+  void _seedDefaultItemsIfEmpty() {
+    if (_items.isNotEmpty || _seeded) return;
+    _seeded = true;
+    final l = AppLocalizations.of(context);
+    _items.addAll([
+      RegisteredItem(
+        id: '1',
+        name: 'Kişi 1',
+        category: ItemCategory.kisi,
+        subtitle: 'Aile Üyesi',
+        status: 'Çevrimiçi',
+        lat: 50.1109,
+        lng: 8.6821,
+        battery: 87,
+      ),
+      RegisteredItem(
+        id: '2',
+        name: l.t('default_ev_ici_camera_name'),
+        category: ItemCategory.evIci,
+        subtitle: 'Aile İçi Kamera',
+        status: 'Çevrimiçi',
+        lat: 50.1120,
+        lng: 8.6830,
+        battery: 100,
+      ),
+      RegisteredItem(
+        id: '3',
+        name: 'Ev Kapısı Kamerası',
+        category: ItemCategory.evKapisi,
+        subtitle: 'Giriş Kapısı',
+        status: 'Çevrimiçi',
+        lat: 50.1115,
+        lng: 8.6815,
+        battery: 92,
+      ),
+      RegisteredItem(
+        id: '4',
+        name: 'Aile Arabası',
+        category: ItemCategory.araba,
+        subtitle: 'Dashboard Kamera',
+        status: 'Çevrimiçi',
+        lat: 50.1110,
+        lng: 8.6825,
+        battery: 76,
+      ),
+      RegisteredItem(
+        id: '5',
+        name: 'Kendi Laptop / PC',
+        category: ItemCategory.laptopPc,
+        subtitle: 'Ofis Bilgisayarı',
+        status: 'Çevrimiçi',
+        lat: 50.1105,
+        lng: 8.6810,
+        battery: 65,
+      ),
+      RegisteredItem(
+        id: '6',
+        name: 'Yedek Cep Telefonu',
+        category: ItemCategory.cepTelefonu,
+        subtitle: 'Yedek Cihaz',
+        status: 'Çevrimiçi',
+        lat: 50.1108,
+        lng: 8.6818,
+        battery: 90,
+      ),
+    ]);
+  }
+
+  List<RegisteredItem> get _filteredList {
+    final cat = _categoryMap[_selectedCategory];
+    return _items.where((i) => cat == null || i.category == cat).toList();
+  }
+
+  String _groupCodeChip() {
+    return _familyCode.isEmpty ? '—' : _familyCode;
+  }
+
+  Future<void> _addItemToMap(RegisteredItem item) async {
+    setState(() {
+      _items.add(item);
+    });
+    if (item.category.isRemoteDevice) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => RemoteDeviceCenterScreen(item: item, onSave: () async { setState(() {}); }),
+        ),
+      );
+    }
+  }
+
+  Widget _categoryBar() {
+    return SizedBox(
+      height: 40,
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        itemCount: _categoryTitles.length,
+        itemBuilder: (context, index) {
+          final isSelected = index == _selectedCategory;
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: ChoiceChip(
+              label: Text(_categoryTitles[index], style: TextStyle(fontSize: 12, color: isSelected ? Colors.black : Colors.white70)),
+              selected: isSelected,
+              selectedColor: const Color(0xFF4ADE80),
+              backgroundColor: Colors.transparent,
+              onSelected: (v) => setState(() => _selectedCategory = index),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: BorderSide(color: isSelected ? const Color(0xFF4ADE80) : Colors.white24, width: 1),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _glassButton({required IconData icon, required String label, required VoidCallback onTap}) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: glassCard(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: const Color(0xFF4ADE80), size: 26),
+            const SizedBox(height: 6),
+            Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white), textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _quickAccessBar() {
+    return SizedBox(
+      height: 96,
+      child: Row(
+        children: [
+          Expanded(child: _glassButton(icon: Icons.school, label: 'Öğretmen Bölümü', onTap: () {
+            Navigator.push(context, MaterialPageRoute(builder: (_) => TeacherModuleScreen()));
+          })),
+          const SizedBox(width: 8),
+          Expanded(child: _glassButton(icon: Icons.map, label: 'Tüm Harita', onTap: () {
+            Navigator.push(context, MaterialPageRoute(builder: (_) => FamilyRadarMapScreen(items: _items, onAddItem: _addItemToMap)));
+          })),
+          const SizedBox(width: 8),
+          Expanded(child: _glassButton(icon: Icons.gps_fixed, label: 'Oto GPS Keşfi', onTap: () {
+            Navigator.push(context, MaterialPageRoute(builder: (_) => AutoGpsDiscoveryScreen(items: _items, onAddItem: _addItemToMap)));
+          })),
+          const SizedBox(width: 8),
+          Expanded(child: _glassButton(icon: Icons.settings, label: 'Kurulum Sihirbazı', onTap: () {
+            Navigator.push(context, MaterialPageRoute(builder: (_) => const SetupWizard()));
+          })),
+        ],
+      ),
+    );
+  }
+
+  Widget _itemCard(RegisteredItem item) {
+    final isRemote = item.category.isRemoteDevice;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => Universal14ControlPanel(
+                item: item,
+                onSave: () async { setState(() {}); },
+                onAddItem: _addItemToMap,
+              ),
+            ),
+          );
+        },
+        child: glassCard(
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 24,
+                backgroundColor: const Color(0xFF2AA8A8).withValues(alpha: 0.25),
+                child: Icon(_icon(item.category), color: const Color(0xFF4ADE80), size: 24),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(item.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold), maxLines: 1, overflow: TextOverflow.ellipsis),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(color: Colors.green.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(6)),
+                          child: Text(item.status, style: const TextStyle(fontSize: 10, color: Color(0xFF4ADE80), fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(item.subtitle, style: const TextStyle(color: Colors.white70, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    Text('${AppLocalizations.of(context).t('item_battery', {'battery': '${item.battery}'})}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  ],
+                ),
+              ),
+              if (isRemote) ...[
+                const SizedBox(width: 6),
+                const Icon(Icons.phone_android, color: Color(0xFF2AA8A8), size: 16),
+              ],
+              IconButton(
+                tooltip: 'Sil',
+                icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                onPressed: () {
+                  setState(() {
+                    _items.remove(item);
+                  });
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showExitDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF0E2923),
+        title: Text(AppLocalizations.of(context).t('exit_dialog_title')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(AppLocalizations.of(context).t('exit_lock_close_title')),
+            Text(AppLocalizations.of(context).t('exit_lock_close_sub')),
+            Text(AppLocalizations.of(context).t('exit_logout_title')),
+            Text(AppLocalizations.of(context).t('exit_logout_sub')),
+            Text(AppLocalizations.of(context).t('exit_reset_title')),
+            Text(AppLocalizations.of(context).t('exit_reset_sub')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(AppLocalizations.of(context).t('generic_cancel'))),
+          ElevatedButton(
+            onPressed: () async {
+              await CloudService.stopRealtime();
+              await CloudService.signOut();
+              try {
+                await FlutterSecureStorage().deleteAll();
+              } catch (_) {}
+              if (!mounted) return;
+              Navigator.of(context).pushAndRemoveUntil(
+                MaterialPageRoute(builder: (_) => const PhoneLoginScreen()),
+                (route) => false,
+              );
+            },
+            child: Text(AppLocalizations.of(context).t('exit_logout_title')),
+          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(AppLocalizations.of(context).t('generic_cancel'))),
+        ],
+      ),
+    );
+  }
+
+  IconData _icon(ItemCategory c) {
+    switch (c) {
+      case ItemCategory.kisi:
+        return Icons.person;
+      case ItemCategory.evIci:
+        return Icons.home;
+      case ItemCategory.evKapisi:
+        return Icons.door_front_door;
+      case ItemCategory.araba:
+        return Icons.directions_car;
+      case ItemCategory.laptopPc:
+        return Icons.laptop;
+      case ItemCategory.cepTelefonu:
+        return Icons.smartphone;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final list = _items.where((i) => _filter == 0 || i.category.index == _filter - 1).toList();
+    final l = AppLocalizations.of(context);
+    final shield = SecurityShieldService.status.value;
+    final familyCode = _familyCode;
 
-    /// Prominent "Öğretmen Bölümü" button shown below the AppBar.
-    Widget teacherButton() => ElevatedButton.icon(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF2AA8A8),
-            foregroundColor: Colors.black,
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
-          ),
-          onPressed: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => TeacherModuleScreen()),
-            );
-          },
-          icon: const Icon(Icons.school, size: 28),
-          label: const Text(
-            '🎓 Öğretmen Bölümü',
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-          ),
-        );
-
-    return Scaffold(
+    return BgScaffold(
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
         leading: Image.asset('assets/images/app_logo.png'),
-        title: Text(AppLocalizations.of(context).t('home_title')),
+        title: Text(l.t('home_title')),
         actions: [
           IconButton(
-            tooltip: AppLocalizations.of(context).t('tooltip_share_app'),
+            tooltip: l.t('tooltip_share_app'),
             icon: const Icon(Icons.share, color: Color(0xFF4ADE80)),
             onPressed: () => showShareInviteSheet(context),
           ),
           IconButton(
-            tooltip: AppLocalizations.of(context).t('tooltip_user_manual'),
+            tooltip: l.t('tooltip_user_manual'),
             icon: const Icon(Icons.menu_book, color: Color(0xFF2AA8A8)),
             onPressed: () => Navigator.push(
               context,
@@ -87,7 +396,7 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
             ),
           ),
           IconButton(
-            tooltip: AppLocalizations.of(context).t('tooltip_general_settings'),
+            tooltip: l.t('tooltip_general_settings'),
             icon: const Icon(Icons.settings),
             onPressed: () => Navigator.push(
               context,
@@ -96,8 +405,13 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
               ),
             ),
           ),
+          IconButton(
+            tooltip: l.t('exit_lock_button'),
+            icon: const Icon(Icons.lock_outline, color: Colors.redAccent),
+            onPressed: () => _showExitDialog(),
+          ),
           PopupMenuButton<String>(
-            tooltip: AppLocalizations.of(context).t('tooltip_more'),
+            tooltip: l.t('tooltip_more'),
             icon: const Icon(Icons.more_horiz),
             onSelected: (value) {
               if (value == 'safety') {
@@ -120,7 +434,7 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
                   children: [
                     const Icon(Icons.health_and_safety, color: Color(0xFF4ADE80), size: 20),
                     const SizedBox(width: 8),
-                    Text(AppLocalizations.of(context).t('tooltip_safety_tools')),
+                    Text(l.t('tooltip_safety_tools')),
                   ],
                 ),
               ),
@@ -130,7 +444,7 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
                   children: [
                     const Icon(Icons.admin_panel_settings, color: Color(0xFF2AA8A8), size: 20),
                     const SizedBox(width: 8),
-                    Text(AppLocalizations.of(context).t('tooltip_admin_center')),
+                    Text(l.t('tooltip_admin_center')),
                   ],
                 ),
               ),
@@ -138,15 +452,14 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
                 value: 'exit',
                 child: Row(
                   children: [
-                    const Icon(Icons.lock, color: Colors.redAccent, size: 20),
+                    const Icon(Icons.lock_outline, color: Colors.redAccent, size: 20),
                     const SizedBox(width: 8),
-                    Text(AppLocalizations.of(context).t('exit_lock_button'), style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                    Text(l.t('exit_lock_button'), style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
                   ],
                 ),
               ),
             ],
           ),
-          // Teacher module button in AppBar actions
           IconButton(
             tooltip: 'Öğretmen Bölümü',
             icon: const Icon(Icons.school, color: Color(0xFF4ADE80)),
@@ -159,102 +472,88 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
           ),
         ],
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            teacherButton(),
-            const SizedBox(height: 12),
-            Expanded(
-              child: ListView.builder(
-                itemCount: list.length,
-                itemBuilder: (context, index) {
-                  final item = list[index];
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: InkWell(
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => Universal14ControlPanel(
-                              item: item,
-                              onSave: () async { setState(() {}); },
-                              onAddItem: _addItemToMap,
-                            ),
-                          ),
-                        );
-                      },
-                      child: glassCard(
-                        child: Row(
-                          children: [
-                            CircleAvatar(
-                              radius: 25,
-                              backgroundColor: const Color(0xFF2AA8A8).withValues(alpha: 0.25),
-                              child: Icon(_icon(item.category), color: const Color(0xFF4ADE80)),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(item.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                                  Text(item.subtitle, style: const TextStyle(color: Colors.white70, fontSize: 13)),
-                                  Text('${item.status} • ${AppLocalizations.of(context).t('item_battery', {'battery': '${item.battery}'})}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
+      child: Column(
+        children: [
+          // 1. Üst Dil & Durum Şeridi
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                LanguageSelector(showExtraActive: false),
+                const Spacer(),
+                // Aile Grup Kodu rozeti
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2AA8A8).withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFF2AA8A8).withValues(alpha: 0.5)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.group, size: 16, color: Color(0xFF2AA8A8)),
+                      const SizedBox(width: 6),
+                      Text(familyCode.isEmpty ? '—' : familyCode, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF4ADE80))),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                // Virüs/Güvenlik Kalkanı durumu
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: shield.isSecure ? Colors.green.withValues(alpha: 0.15) : Colors.orangeAccent.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: shield.isSecure ? Colors.green : Colors.orangeAccent),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(shield.isSecure ? Icons.security : Icons.gpp_bad, size: 16, color: shield.isSecure ? Colors.green : Colors.orangeAccent),
+                      const SizedBox(width: 6),
+                      Text(shield.isSecure ? 'Güvenli' : 'Güvenlik Güncellemesi Gerekli', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.white70)),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 6),
+          // 2. Kategori Sekmeleri (Yatay Kaydırılabilir)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: _categoryBar(),
+          ),
+          const SizedBox(height: 10),
+          // 3. Hızlı Erişim Araç Çubuğu
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: _quickAccessBar(),
+          ),
+          const SizedBox(height: 10),
+          // 4. Ana Kayıtlı Öğeler Listesi
+          Expanded(
+            child: _filteredList.isEmpty && !_seeded
+                ? const Center(child: CircularProgressIndicator(color: Color(0xFF4ADE80)))
+                : ListView.builder(
+                    itemCount: _filteredList.length,
+                    itemBuilder: (context, index) {
+                      final item = _filteredList[index];
+                      return _itemCard(item);
+                    },
+                  ),
+          ),
+        ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () {},
         icon: const Icon(Icons.add),
-        label: Text(AppLocalizations.of(context).t('fab_add')),
+        label: Text(l.t('fab_add')),
         backgroundColor: const Color(0xFF2AA8A8),
         foregroundColor: Colors.black,
       ),
     );
-  }
-
-  IconData _icon(ItemCategory c) {
-    switch (c) {
-      case ItemCategory.kisi:
-        return Icons.person;
-      case ItemCategory.evIci:
-        return Icons.home;
-      case ItemCategory.evKapisi:
-        return Icons.door_front_door;
-      case ItemCategory.araba:
-        return Icons.directions_car;
-      case ItemCategory.laptopPc:
-        return Icons.laptop;
-      case ItemCategory.cepTelefonu:
-        return Icons.smartphone;
-    }
-  }
-
-  Future<void> _addItemToMap(RegisteredItem item) async {
-    setState(() {
-      _items.add(item);
-    });
-    if (item.category.isRemoteDevice) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => RemoteDeviceCenterScreen(item: item, onSave: () async { setState(() {}); }),
-        ),
-      );
-    }
   }
 
   void _showExitDialog() async {
