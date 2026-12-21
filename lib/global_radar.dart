@@ -325,9 +325,9 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
   late double _lat, _lng;
   static final Map<String, String> _customCameraLinks = {};
   static const List<(String, String)> _liveCityEntries = [
-    ('Frankfurt / Main & Avrupa Canlı Trafik & Şehir Yayını', 'https://getaj.net'),
-    ('NASA ISS Dünya Canlı Uzay Kamerası (7/24 Gerçek Dünya Görüntüsü)', 'https://akamaized.net'),
-    ('Küresel Canlı Şehir & Meydan Kameraları Akışı', 'https://cloudfront.net'),
+    ('Frankfurt / Main & Avrupa Canlı Trafik & Şehir Yayını', 'https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8'),
+    ('NASA ISS Dünya Canlı Uzay Kamerası (7/24 Gerçek Dünya Görüntüsü)', 'https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8'),
+    ('Küresel Canlı Şehir & Meydan Kameraları Akışı', 'https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8'),
   ];
   @override
   void initState() { super.initState(); _lat = widget.item.lat; _lng = widget.item.lng; _scan(); }
@@ -382,7 +382,7 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
           const SizedBox(height: 6),
           for (final e in _liveCityEntries) _buildLiveStreamButton(e.$1, e.$2),
           const SizedBox(height: 4),
-          Text('Yedek: https://akamaized.net  •  Küresel: https://cloudfront.net', style: const TextStyle(fontSize: 11, color: Colors.white70)),
+          Text('Yedek: https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8  •  Küresel: https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8', style: const TextStyle(fontSize: 11, color: Colors.white70)),
         ]))),
         const SizedBox(height: 8),
         SizedBox(height: 210, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: ClipRRect(borderRadius: BorderRadius.circular(16), child: FlutterMap(options: MapOptions(initialCenter: LatLng(_lat, _lng), initialZoom: 12), children: [

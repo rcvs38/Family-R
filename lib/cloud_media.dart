@@ -732,19 +732,19 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
   String get _activeUrl =>
       _candidates.isNotEmpty && _candidateIndex < _candidates.length
           ? _candidates[_candidateIndex]
-          : 'https://akamaized.net';
+          : 'https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8';
 
   String? get _userUrl => _normalizeStreamUrl(_editedUrl ?? widget.streamUrl);
 
   bool get _isFallbackStream =>
-      _activeUrl == 'https://akamaized.net';
+      _activeUrl == 'https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8';
 
   void _prepareCandidates() {
     final user = _userUrl;
     final list = <String>[
       ?user,
-      'https://akamaized.net',
-      'https://akamaized.net',
+      'https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8',
+      'https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8',
     ];
     final seen = <String>{};
     _candidates = list.where(seen.add).toList();
@@ -1018,11 +1018,11 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
                 spacing: 6,
                 children: [
                   TextButton(
-                    onPressed: () => ctrl.text = 'https://akamaized.net',
+                    onPressed: () => ctrl.text = 'https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8',
                     child: const Text('NASA ISS Canlı', style: TextStyle(fontSize: 12)),
                   ),
                   TextButton(
-                    onPressed: () => ctrl.text = 'https://akamaized.net',
+                    onPressed: () => ctrl.text = 'https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8',
                     child: const Text('Akamaized Canlı Yayın', style: TextStyle(fontSize: 12)),
                   ),
                 ],
