@@ -18,7 +18,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # of the product and file versions while build-number is used as the build suffix.
 # Read more about Windows versioning at https://learn.microsoft.com/en-us/windows/win32/sbscs/version-keys
 # Read more about Flutter versioning at https://flutter.dev/docs/development/flutter-versions
-version: 9.1.1+11
+version: 9.2.0+12
 
 environment:
   sdk: ^3.14.3

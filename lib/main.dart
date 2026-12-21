@@ -16,7 +16,7 @@ import 'family_radar_map.dart';
 import 'security_shield.dart';
 
 /// Version string used throughout the app.
-const String kAppVersion = '9.1.1';
+const String kAppVersion = '9.2.0';
 
 /// Root app widget wrapping MaterialApp.
 class FamilyRApp extends StatelessWidget {

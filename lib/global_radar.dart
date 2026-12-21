@@ -323,6 +323,12 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
   List<DetectedCamera> _cams = [];
   String _msg = '';
   late double _lat, _lng;
+  static final Map<String, String> _customCameraLinks = {};
+  static const List<(String, String)> _liveCityEntries = [
+    ('Frankfurt / Main & Avrupa Canlı Trafik & Şehir Yayını', 'https://getaj.net'),
+    ('NASA ISS Dünya Canlı Uzay Kamerası (7/24 Gerçek Dünya Görüntüsü)', 'https://akamaized.net'),
+    ('Küresel Canlı Şehir & Meydan Kameraları Akışı', 'https://cloudfront.net'),
+  ];
   @override
   void initState() { super.initState(); _lat = widget.item.lat; _lng = widget.item.lng; _scan(); }
 
@@ -367,6 +373,18 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
         ],
       ),
       child: _loading ? const Center(child: CircularProgressIndicator(color: Color(0xFF2AA8A8))) : Column(children: [
+        Padding(padding: const EdgeInsets.all(10), child: glassCard(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            const Icon(Icons.live_tv, color: Color(0xFF4ADE80)),
+            const SizedBox(width: 8),
+            Expanded(child: Text('Gerçek Canlı Şehir & Trafik Kameraları (Canlı Yayın)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF4ADE80)))),
+          ]),
+          const SizedBox(height: 6),
+          for (final e in _liveCityEntries) _buildLiveStreamButton(e.$1, e.$2),
+          const SizedBox(height: 4),
+          Text('Yedek: https://akamaized.net  •  Küresel: https://cloudfront.net', style: const TextStyle(fontSize: 11, color: Colors.white70)),
+        ]))),
+        const SizedBox(height: 8),
         SizedBox(height: 210, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: ClipRRect(borderRadius: BorderRadius.circular(16), child: FlutterMap(options: MapOptions(initialCenter: LatLng(_lat, _lng), initialZoom: 12), children: [
           TileLayer(urlTemplate: tile, userAgentPackageName: 'com.familyr.family_r', tileProvider: OfflineMapTileProvider()),
           MarkerLayer(markers: [Marker(point: LatLng(_lat, _lng), width: 46, height: 46, child: const Icon(Icons.person_pin_circle, color: Colors.redAccent, size: 42)), ..._cams.take(60).map((c) => Marker(point: LatLng(c.lat, c.lng), width: 32, height: 32, child: const Icon(Icons.videocam, color: Color(0xFF4ADE80), size: 26)))]),
@@ -374,20 +392,126 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
         Padding(padding: const EdgeInsets.all(10), child: glassCard(child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Expanded(child: Text('15 km Çevrede: ${_cams.length} Kamera', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF4ADE80)))), Text('${_lat.toStringAsFixed(4)}, ${_lng.toStringAsFixed(4)}', style: const TextStyle(fontSize: 12))]))),
         if (_msg.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text(_msg, style: const TextStyle(fontSize: 11, color: Colors.orangeAccent))),
         Expanded(child: _cams.isEmpty ? Center(child: Text(_msg.isEmpty ? 'Kayıtlı açık kamera bulunamadı.' : _msg)) : ListView.builder(padding: const EdgeInsets.symmetric(horizontal: 12), itemCount: _cams.length, itemBuilder: (_, i) {
-          final c = _cams[i]; final live = c.streamUrl != null && c.streamUrl!.startsWith('http');
+          final c = _cams[i]; final customLink = _customCameraLinks[c.id]; final live = (c.streamUrl != null && c.streamUrl!.startsWith('http')) || (customLink != null && customLink.startsWith('http'));
           return Padding(padding: const EdgeInsets.only(bottom: 8), child: glassCard(padding: const EdgeInsets.all(10), child: Row(children: [
             const Icon(Icons.videocam, color: Color(0xFF4ADE80)), const SizedBox(width: 10),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(c.title, style: const TextStyle(fontWeight: FontWeight.bold)), Text('${c.type} • Mesafe: ${c.distanceMeters.toInt()} m • ${c.lat.toStringAsFixed(4)}, ${c.lng.toStringAsFixed(4)}', style: const TextStyle(fontSize: 12, color: Colors.white70))])),
-            ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2AA8A8), foregroundColor: Colors.black), onPressed: () {
-              if (live) {
-                Navigator.push(context, MaterialPageRoute(builder: (_) => LiveCameraPlayerScreen(title: c.title, streamUrl: c.streamUrl!)));
-              } else {
-                Navigator.push(context, MaterialPageRoute(builder: (_) => CameraLocationViewScreen(cam: c)));
-              }
-            }, child: Text(live ? 'İzle' : 'Haritada Aç')),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              if (live)
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF4ADE80), foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 8), visualDensity: VisualDensity.compact),
+                  onPressed: () {
+                    final url = c.streamUrl ?? customLink;
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => LiveCameraPlayerScreen(title: c.title, streamUrl: url!)));
+                  },
+                  icon: const Icon(Icons.live_tv, size: 16),
+                  label: const Text('Canlı Yayın', style: TextStyle(fontSize: 12)),
+                )
+              else
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2AA8A8), foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 8), visualDensity: VisualDensity.compact),
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CameraLocationViewScreen(cam: c))),
+                  icon: const Icon(Icons.map, size: 16),
+                  label: const Text('Haritada Gör', style: TextStyle(fontSize: 12)),
+                ),
+              const SizedBox(width: 6),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2AA8A8), foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 8), visualDensity: VisualDensity.compact),
+                onPressed: () => _editCameraLink(context, c),
+                icon: const Icon(Icons.edit, size: 16),
+                label: const Text('Link Bağla', style: TextStyle(fontSize: 12)),
+              ),
+              const SizedBox(width: 6),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2AA8A8), foregroundColor: Colors.black, padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6), visualDensity: VisualDensity.compact),
+                onPressed: () {
+                  final url = c.streamUrl ?? customLink;
+                  if (live) {
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => LiveCameraPlayerScreen(title: c.title, streamUrl: url!)));
+                  } else {
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => CameraLocationViewScreen(cam: c)));
+                  }
+                },
+                child: Text(live ? 'İzle' : 'Haritada Aç', style: const TextStyle(fontSize: 12)),
+              ),
+            ]),
           ])));
         })),
       ]),
+    );
+  }
+
+  void _editCameraLink(BuildContext context, DetectedCamera c) async {
+    final TextEditingController controller = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Kendi Kamera Linki Gir'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: controller,
+              decoration: const InputDecoration(
+                labelText: 'RTSP/HTTP URL',
+                hintText: 'rtsp://kullanici:sifre@ip:port/stream',
+              ),
+            ),
+            const SizedBox(height: 15),
+            ElevatedButton(
+              onPressed: () {
+                final url = controller.text.trim();
+                if (url.isNotEmpty) {
+                  _customCameraLinks[c.id] = url;
+                  Navigator.pop(ctx, url);
+                }
+              },
+              child: const Text('Kaydet'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('İptal'),
+          ),
+        ],
+      ),
+    );
+
+    if (result != null && result.isNotEmpty) {
+      _customCameraLinks[c.id] = result;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${c.title} için ${result} kaydedildi')),
+      );
+    }
+  }
+
+  Padding _buildLiveStreamButton(String title, String streamUrl) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 5),
+      child: SizedBox(
+        width: double.infinity,
+        child: ElevatedButton.icon(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF2AA8A8),
+            foregroundColor: Colors.black,
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            visualDensity: VisualDensity.compact,
+          ),
+          onPressed: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => LiveCameraPlayerScreen(
+                title: title,
+                streamUrl: streamUrl,
+              ),
+            ),
+          ),
+          icon: const Icon(Icons.live_tv, size: 18),
+          label: Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+        ),
+      ),
     );
   }
 }

@@ -628,10 +628,6 @@ class WalkieService {
   }
 }
 
-// Working HLS test streams (full URLs, not truncated hosts).
-const String _testStreamUrl = 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
-const String _backupStreamUrl =
-    'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8';
 
 enum _StreamKind { media, mjpeg }
 
@@ -736,19 +732,19 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
   String get _activeUrl =>
       _candidates.isNotEmpty && _candidateIndex < _candidates.length
           ? _candidates[_candidateIndex]
-          : _testStreamUrl;
+          : 'https://akamaized.net';
 
   String? get _userUrl => _normalizeStreamUrl(_editedUrl ?? widget.streamUrl);
 
   bool get _isFallbackStream =>
-      _activeUrl == _testStreamUrl || _activeUrl == _backupStreamUrl;
+      _activeUrl == 'https://akamaized.net';
 
   void _prepareCandidates() {
     final user = _userUrl;
     final list = <String>[
       ?user,
-      _testStreamUrl,
-      _backupStreamUrl,
+      'https://akamaized.net',
+      'https://akamaized.net',
     ];
     final seen = <String>{};
     _candidates = list.where(seen.add).toList();
@@ -1022,12 +1018,12 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
                 spacing: 6,
                 children: [
                   TextButton(
-                    onPressed: () => ctrl.text = _testStreamUrl,
-                    child: const Text('Mux HLS Test', style: TextStyle(fontSize: 12)),
+                    onPressed: () => ctrl.text = 'https://akamaized.net',
+                    child: const Text('NASA ISS Canlı', style: TextStyle(fontSize: 12)),
                   ),
                   TextButton(
-                    onPressed: () => ctrl.text = _backupStreamUrl,
-                    child: const Text('Apple HLS Yedek', style: TextStyle(fontSize: 12)),
+                    onPressed: () => ctrl.text = 'https://akamaized.net',
+                    child: const Text('Akamaized Canlı Yayın', style: TextStyle(fontSize: 12)),
                   ),
                 ],
               ),
@@ -1121,6 +1117,23 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
               ],
             ),
             const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF4ADE80),
+                  foregroundColor: Colors.black,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                onPressed: _openPhoneCamera,
+                icon: const Icon(Icons.photo_camera_front),
+                label: const Text(
+                  'Telefonun Gerçek Ön/Arka Kamerasını Aç',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
             if (_phoneMode)
               PhoneCameraLiveView(item: widget.item, onSave: widget.onSave)
             else ...[
@@ -1136,23 +1149,6 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
                   icon: const Icon(Icons.edit),
                   label: const Text(
                     'Kendi Kamera Linkini Gir / Düzenle',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF4ADE80),
-                    foregroundColor: Colors.black,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  onPressed: _openPhoneCamera,
-                  icon: const Icon(Icons.photo_camera_front),
-                  label: const Text(
-                    'Gerçek Cihaz Kamerasını Aç',
                     style: TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
