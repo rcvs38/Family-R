@@ -556,45 +556,6 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
     );
   }
 
-  void _showExitDialog() async {
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF0E2923),
-        title: Text(AppLocalizations.of(context).t('exit_dialog_title')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(AppLocalizations.of(context).t('exit_lock_close_title')),
-            Text(AppLocalizations.of(context).t('exit_lock_close_sub')),
-            Text(AppLocalizations.of(context).t('exit_logout_title')),
-            Text(AppLocalizations.of(context).t('exit_logout_sub')),
-            Text(AppLocalizations.of(context).t('exit_reset_title')),
-            Text(AppLocalizations.of(context).t('exit_reset_sub')),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(AppLocalizations.of(context).t('generic_cancel'))),
-          ElevatedButton(
-            onPressed: () async {
-              await CloudService.stopRealtime();
-              await CloudService.signOut();
-              try {
-                await FlutterSecureStorage().deleteAll();
-              } catch (_) {}
-              if (!mounted) return;
-              Navigator.of(context).pushAndRemoveUntil(
-                MaterialPageRoute(builder: (_) => const PhoneLoginScreen()),
-                (route) => false,
-              );
-            },
-            child: Text(AppLocalizations.of(context).t('exit_logout_title')),
-          ),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(AppLocalizations.of(context).t('generic_cancel'))),
-        ],
-      ),
-    );
-  }
 }
 
 /// Stub widget for general settings screen (referenced from HomeHubScreen).
