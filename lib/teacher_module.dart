@@ -14,7 +14,10 @@ import 'printer_service.dart';
 /// and printing (Yazdır / Drucker).
 class TeacherModule {
   static const String _pinKey = 'family_r_teacher_pin';
-  static const String _defaultPin = '1001';
+  static const String defaultPin = '1001';
+
+  /// The default teacher PIN (1001). Public constant for external access.
+  static String get kDefaultPin => defaultPin;
 
   final FlutterSecureStorage _storage = FlutterSecureStorage();
 
@@ -45,7 +48,7 @@ class TeacherModule {
       final stored = await _storage.read(key: _pinKey);
       if (stored != null && stored.trim().isNotEmpty) return stored.trim();
     } catch (_) {}
-    return _defaultPin;
+    return defaultPin;
   }
 
   Future<bool> verifyTeacherPin(String pin) async {
@@ -63,7 +66,7 @@ class TeacherModule {
   }
 
   Future<void> lockTeacher() async {
-    await setTeacherPin(_defaultPin);
+    await setTeacherPin(defaultPin);
   }
 
   Future<void> unlockTeacher() async {

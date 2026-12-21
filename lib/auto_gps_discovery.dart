@@ -563,15 +563,19 @@ class _AutoGpsDiscoveryScreenState extends State<AutoGpsDiscoveryScreen> {
       _cloudLoading = true;
       _cloudNoticeKey = null;
     });
-    if (!CloudService.initialized || CloudService.currentUserId == null) {
+    if (!CloudService.initialized) {
       if (mounted) {
         setState(() {
           _cloudLoading = false;
-          _cloudNoticeKey = 'auto_gps_cloud_requires_login';
+          _cloudNoticeKey = 'auto_gps_cloud_empty';
         });
       }
       return;
     }
+    // Ensure an anonymous session so cloud queries can run without a phone OTP
+    try {
+      await CloudService.signInAnonymously();
+    } catch (_) {}
     try {
       final cloudItems = await CloudService.fetchFamilyItems();
       if (!mounted) return;

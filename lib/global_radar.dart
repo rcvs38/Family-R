@@ -378,10 +378,209 @@ class _GlobalCameraRadarScreenState extends State<GlobalCameraRadarScreen> {
           return Padding(padding: const EdgeInsets.only(bottom: 8), child: glassCard(padding: const EdgeInsets.all(10), child: Row(children: [
             const Icon(Icons.videocam, color: Color(0xFF4ADE80)), const SizedBox(width: 10),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(c.title, style: const TextStyle(fontWeight: FontWeight.bold)), Text('${c.type} • Mesafe: ${c.distanceMeters.toInt()} m • ${c.lat.toStringAsFixed(4)}, ${c.lng.toStringAsFixed(4)}', style: const TextStyle(fontSize: 12, color: Colors.white70))])),
-            ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2AA8A8), foregroundColor: Colors.black), onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => LiveCameraPlayerScreen(title: c.title, streamUrl: live ? c.streamUrl! : ''))), child: Text(live ? 'İzle' : 'Yayın')),
+            ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2AA8A8), foregroundColor: Colors.black), onPressed: () {
+              if (live) {
+                Navigator.push(context, MaterialPageRoute(builder: (_) => LiveCameraPlayerScreen(title: c.title, streamUrl: c.streamUrl!)));
+              } else {
+                Navigator.push(context, MaterialPageRoute(builder: (_) => CameraLocationViewScreen(cam: c)));
+              }
+            }, child: Text(live ? 'İzle' : 'Haritada Aç')),
           ])));
         })),
       ]),
+    );
+  }
+}
+
+// ===========================================================================
+// Camera Full Location & Surroundings View (no live stream available)
+// ===========================================================================
+
+/// Kameranın Tam Konumu & Çevre Görünümü ekranı: yakınlaştırılmış harita,
+/// koordinat kopyalama ve tek tıkla "Haritada / Sokak Görünümünde Aç".
+class CameraLocationViewScreen extends StatefulWidget {
+  final DetectedCamera cam;
+  const CameraLocationViewScreen({super.key, required this.cam});
+
+  @override
+  State<CameraLocationViewScreen> createState() => _CameraLocationViewScreenState();
+}
+
+class _CameraLocationViewScreenState extends State<CameraLocationViewScreen> {
+  late final MapController _mapController;
+
+  @override
+  void initState() {
+    super.initState();
+    _mapController = MapController();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      try {
+        _mapController.move(LatLng(widget.cam.lat, widget.cam.lng), 17);
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _copyCoordinates() async {
+    final coords = '${widget.cam.lat.toStringAsFixed(6)}, ${widget.cam.lng.toStringAsFixed(6)}';
+    try {
+      await Clipboard.setData(ClipboardData(text: coords));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Koordinatlar kopyalandı: $coords')),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _openExternalMap() async {
+    final lat = widget.cam.lat;
+    final lng = widget.cam.lng;
+    // Google Maps street-view capable URL
+    final uri = Uri.parse(
+      'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=$lat,$lng',
+    );
+    var opened = false;
+    try {
+      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+    if (!opened) {
+      final fallback = Uri.parse('https://www.google.com/maps/search/?api=1&query=$lat,$lng');
+      try {
+        opened = await launchUrl(fallback, mode: LaunchMode.externalApplication);
+      } catch (_) {}
+    }
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Harita uygulaması açılamadı.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.cam;
+    return BgScaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        title: Text('Kamera Konumu', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+      ),
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(14, kToolbarHeight + 12, 14, 40),
+        children: [
+          glassCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.videocam, color: Color(0xFF4ADE80), size: 24),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        c.title,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF4ADE80)),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${c.type} • Mesafe: ${c.distanceMeters.toInt()} m',
+                  style: const TextStyle(fontSize: 12, color: Colors.white70),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Bu kapalı devre / belediye kamerası için canlı yayın linki bulunmuyor. Aşağıdaki haritadan tam konumunu ve çevresini inceleyebilirsiniz.',
+                  style: const TextStyle(fontSize: 12, color: Colors.orangeAccent),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 320,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: FlutterMap(
+                mapController: _mapController,
+                options: MapOptions(
+                  initialCenter: LatLng(c.lat, c.lng),
+                  initialZoom: 17,
+                ),
+                children: [
+                  TileLayer(
+                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    userAgentPackageName: 'com.familyr.family_r',
+                    tileProvider: OfflineMapTileProvider(),
+                  ),
+                  MarkerLayer(
+                    markers: [
+                      Marker(
+                        point: LatLng(c.lat, c.lng),
+                        width: 44,
+                        height: 44,
+                        child: const Icon(Icons.location_on, color: Color(0xFF4ADE80), size: 40),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          glassCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.my_location, color: Color(0xFF2AA8A8), size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Koordinatlar: ${c.lat.toStringAsFixed(6)}, ${c.lng.toStringAsFixed(6)}',
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF2AA8A8),
+                          side: const BorderSide(color: Color(0xFF2AA8A8)),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onPressed: _copyCoordinates,
+                        icon: const Icon(Icons.copy, size: 18),
+                        label: const Text('Koordinatı Kopyala', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF4ADE80),
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
+                    onPressed: _openExternalMap,
+                    icon: const Icon(Icons.map, size: 20),
+                    label: const Text('Haritada / Sokak Görünümünde Aç', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

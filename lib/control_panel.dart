@@ -392,7 +392,7 @@ class _Universal14ControlPanelState extends State<Universal14ControlPanel> {
         _showStreamViewer('${widget.item.name} - Çoklu Kamera (Grid)');
         break;
       case 8:
-        _showInfo('Çift Yönlü Konuşma', '${widget.item.name} mikrofon/hoparlör hattı aktif.');
+        Navigator.push(context, MaterialPageRoute(builder: (_) => GlobalCameraRadarScreen(item: widget.item, onSave: widget.onSave, onAddItem: widget.onAddItem)));
         break;
       case 9:
         setState(() => widget.item.guardMode = !widget.item.guardMode);

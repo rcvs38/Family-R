@@ -16,7 +16,7 @@ import 'family_radar_map.dart';
 import 'security_shield.dart';
 
 /// Version string used throughout the app.
-const String kAppVersion = '9.0.0';
+const String kAppVersion = '9.1.1';
 
 /// Root app widget wrapping MaterialApp.
 class FamilyRApp extends StatelessWidget {
@@ -44,7 +44,6 @@ class HomeHubScreen extends StatefulWidget {
 
 class _HomeHubScreenState extends State<HomeHubScreen> {
   final List<RegisteredItem> _items = [];
-  int _filter = 0;
   int _selectedCategory = 0;
   String _familyCode = '';
 
@@ -80,6 +79,20 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
   Future<void> _loadFamilyCode() async {
     final code = await CloudService.ensureFamilyCode();
     if (mounted) setState(() => _familyCode = code);
+  }
+
+  Future<void> _save() async {
+    try {
+      for (final item in _items) {
+        await CloudService.syncItem(item);
+      }
+      _snack('${_items.length} öğe Supabase ile senkronize edildi.');
+    } catch (_) {}
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _seedDefaultItemsIfEmpty() {
@@ -155,9 +168,7 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
     return _items.where((i) => cat == null || i.category == cat).toList();
   }
 
-  String _groupCodeChip() {
-    return _familyCode.isEmpty ? '—' : _familyCode;
-  }
+  // _groupCodeChip is unused - removed
 
   Future<void> _addItemToMap(RegisteredItem item) async {
     setState(() {
@@ -171,6 +182,79 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
         ),
       );
     }
+  }
+
+  Future<void> _addDialog() async {
+    final l = AppLocalizations.of(context);
+    final nameCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
+    final linkCtrl = TextEditingController();
+    var selectedCategory = ItemCategory.kisi;
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: const Color(0xFF0E2923),
+          title: Text('+ ${l.t('fab_add')}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<ItemCategory>(
+                  initialValue: selectedCategory,
+                  decoration: const InputDecoration(labelText: 'Kategori', hintText: 'Kategori seçin'),
+                  items: const [
+                    DropdownMenuItem(value: ItemCategory.kisi, child: Text('Kişi')),
+                    DropdownMenuItem(value: ItemCategory.evIci, child: Text('Ev İçi')),
+                    DropdownMenuItem(value: ItemCategory.evKapisi, child: Text('Ev Kapısı')),
+                    DropdownMenuItem(value: ItemCategory.araba, child: Text('Araba')),
+                    DropdownMenuItem(value: ItemCategory.laptopPc, child: Text('Laptop / PC')),
+                    DropdownMenuItem(value: ItemCategory.cepTelefonu, child: Text('Cep Telefonu')),
+                  ],
+                  onChanged: (v) => setDialogState(() => selectedCategory = v!),
+                ),
+                const SizedBox(height: 8),
+                TextField(controller: nameCtrl, autofocus: true, decoration: const InputDecoration(labelText: 'Ad', hintText: 'Cihaz / kişi adı')),
+                const SizedBox(height: 8),
+                TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'Açıklama', hintText: 'Açıklama girin')),
+                const SizedBox(height: 8),
+                TextField(controller: linkCtrl, decoration: const InputDecoration(labelText: 'Kamera RTSP/HTTP Linki veya Tel No', hintText: 'rtsp://... veya tel no')),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('İptal')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2AA8A8), foregroundColor: Colors.black),
+              onPressed: () {
+                if (nameCtrl.text.trim().isEmpty) return;
+                Navigator.pop(ctx, true);
+              },
+              child: const Text('Kaydet'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result == true && mounted) {
+      final item = RegisteredItem(
+        id: 'item-${DateTime.now().millisecondsSinceEpoch}',
+        name: nameCtrl.text.trim(),
+        category: selectedCategory,
+        subtitle: descCtrl.text.trim(),
+        status: 'Çevrimiçi',
+        lat: 50.1109,
+        lng: 8.6821,
+        battery: 100,
+        rtspOrPhone: linkCtrl.text.trim(),
+        extraInfo: '',
+      );
+      setState(() => _items.add(item));
+      await _save();
+    }
+    nameCtrl.dispose();
+    descCtrl.dispose();
+    linkCtrl.dispose();
   }
 
   Widget _categoryBar() {
@@ -211,7 +295,7 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
           children: [
             Icon(icon, color: const Color(0xFF4ADE80), size: 26),
             const SizedBox(height: 6),
-            Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white), textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis),
+            Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white), textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis),
           ],
         ),
       ),
@@ -223,7 +307,7 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
       height: 96,
       child: Row(
         children: [
-          Expanded(child: _glassButton(icon: Icons.school, label: 'Öğretmen Bölümü', onTap: () {
+          Expanded(child: _glassButton(icon: Icons.school, label: 'Öğretmen', onTap: () {
             Navigator.push(context, MaterialPageRoute(builder: (_) => TeacherModuleScreen()));
           })),
           const SizedBox(width: 8),
@@ -288,7 +372,7 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
                     ),
                     const SizedBox(height: 2),
                     Text(item.subtitle, style: const TextStyle(color: Colors.white70, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    Text('${AppLocalizations.of(context).t('item_battery', {'battery': '${item.battery}'})}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                    Text(AppLocalizations.of(context).t('item_battery', {'battery': '${item.battery}'}), style: const TextStyle(color: Colors.white70, fontSize: 12)),
                   ],
                 ),
               ),
@@ -460,16 +544,6 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
               ),
             ],
           ),
-          IconButton(
-            tooltip: 'Öğretmen Bölümü',
-            icon: const Icon(Icons.school, color: Color(0xFF4ADE80)),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => TeacherModuleScreen()),
-              );
-            },
-          ),
         ],
       ),
       child: Column(
@@ -547,7 +621,7 @@ class _HomeHubScreenState extends State<HomeHubScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () {},
+        onPressed: _addDialog,
         icon: const Icon(Icons.add),
         label: Text(l.t('fab_add')),
         backgroundColor: const Color(0xFF2AA8A8),

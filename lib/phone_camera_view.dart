@@ -113,17 +113,17 @@ class AiGuardService {
 /// Real phone camera view (front / back) with live preview, instant photo
 /// capture and an AI guard mode that detects humans / vehicles on-device and
 /// sends an alert with an evidence photo to the family group.
-class PhoneCameraView extends StatefulWidget {
+class PhoneCameraLiveView extends StatefulWidget {
   final RegisteredItem? item;
   final Future<void> Function()? onSave;
 
-  const PhoneCameraView({super.key, this.item, this.onSave});
+  const PhoneCameraLiveView({super.key, this.item, this.onSave});
 
   @override
-  State<PhoneCameraView> createState() => _PhoneCameraViewState();
+  State<PhoneCameraLiveView> createState() => _PhoneCameraLiveViewState();
 }
 
-class _PhoneCameraViewState extends State<PhoneCameraView> {
+class _PhoneCameraLiveViewState extends State<PhoneCameraLiveView> {
   final AiGuardService _ai = AiGuardService();
   List<CameraDescription> _cameras = [];
   CameraController? _controller;

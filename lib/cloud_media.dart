@@ -5,12 +5,11 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
+import 'package:video_player/video_player.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
 import 'package:record/record.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:path_provider/path_provider.dart';
@@ -44,6 +43,7 @@ class CloudService {
     defaultValue: 'sb_publishable_ZuV68jLDhpwRkbnJ2iqD5Q_lxIkmLoO',
   );
   static bool initialized = false;
+  static bool get isConfigured => initialized && url != 'https://supabase.co' && publishableKey.isNotEmpty;
 
   static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
 
@@ -168,6 +168,18 @@ class CloudService {
     }
   }
 
+  /// Signs in anonymously so that cloud discovery / sync can operate without
+  /// a phone-OTP session. Returns true on success.
+  static Future<bool> signInAnonymously() async {
+    if (!initialized) return false;
+    try {
+      final res = await client.auth.signInAnonymously();
+      return res.session != null || currentUserId != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // ------------------------------------------------------------------
   // Family code: per-user, random, invite-based (replaces FAM-2026-R)
   // ------------------------------------------------------------------
@@ -181,6 +193,12 @@ class CloudService {
   /// Returns the family code of the logged-in user.
   /// Creates a fresh random code (role: owner) on first login.
   static Future<String> ensureFamilyCode() async {
+    // Try anonymous sign-in in the background if no session exists
+    if (currentUserId == null && initialized) {
+      try {
+        await client.auth.signInAnonymously();
+      } catch (_) {}
+    }
     final uid = currentUserId;
     if (uid == null) {
       if (_cachedFamilyCode != null) return _cachedFamilyCode!;
@@ -191,7 +209,15 @@ class CloudService {
           return _cachedFamilyCode!;
         }
       } catch (_) {}
-      return '';
+      // Default active group code when no stored code exists
+      _cachedFamilyCode = 'FAM-2026-R';
+      try {
+        await _secureStorage.write(
+          key: _familyCodeStorageKey,
+          value: _cachedFamilyCode!,
+        );
+      } catch (_) {}
+      return _cachedFamilyCode!;
     }
     if (_cachedFamilyCode != null) return _cachedFamilyCode!;
     try {
@@ -688,8 +714,7 @@ class LiveCameraPlayerScreen extends StatefulWidget {
 }
 
 class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
-  late final Player _player;
-  late final VideoController _controller;
+  VideoPlayerController? _videoController;
   final GlobalKey _captureKey = GlobalKey();
   List<String> _candidates = [];
   int _candidateIndex = 0;
@@ -734,8 +759,6 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
   @override
   void initState() {
     super.initState();
-    _player = Player();
-    _controller = VideoController(_player);
     _prepareCandidates();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _startCurrent();
@@ -780,6 +803,8 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
     _fallbackTimer?.cancel();
     _errorSub?.cancel();
     _playingSub?.cancel();
+    await _videoController?.dispose();
+    _videoController = null;
     final token = ++_attemptToken;
     setState(() {
       _opening = true;
@@ -797,7 +822,6 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
     }
     if (token != _attemptToken || !mounted) return;
     if (kind == _StreamKind.mjpeg) {
-      try { await _player.stop(); } catch (_) {}
       if (token != _attemptToken || !mounted) return;
       setState(() => _kind = _StreamKind.mjpeg);
       _loadingTimer = Timer(const Duration(seconds: 12), () {
@@ -807,30 +831,35 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
       });
       return;
     }
-    _errorSub = _player.stream.error.listen((err) {
-      if (token != _attemptToken) return;
-      _handleFailure(err);
-    });
-    _playingSub = _player.stream.playing.listen((playing) {
-      if (token != _attemptToken) return;
-      if (playing && mounted) {
-        _loadingTimer?.cancel();
-        if (_opening || _error != null || _statusMessage != null) {
-          setState(() {
-            _error = null;
-            _opening = false;
-            _statusMessage = null;
-          });
-        }
-      }
-    });
     try {
-      await _player.open(Media(url), play: true);
+      final uri = Uri.parse(url);
+      if (!uri.isAbsolute) throw StateError('Geçersiz kamera linki.');
+      final controller = VideoPlayerController.networkUrl(uri);
+      await controller.initialize();
+      if (token != _attemptToken || !mounted) {
+        await controller.dispose();
+        return;
+      }
+      if (controller.value.hasError) {
+        await controller.dispose();
+        if (token == _attemptToken) {
+          _handleFailure(controller.value.errorDescription ?? 'Kamera linki açılamadı.');
+        }
+        return;
+      }
+      controller.setLooping(true);
+      await controller.play();
+      if (token != _attemptToken || !mounted) {
+        await controller.dispose();
+        return;
+      }
+      _videoController = controller;
+      setState(() => _opening = false);
     } catch (e) {
       if (token == _attemptToken) _handleFailure(e.toString());
       return;
     }
-    if (token != _attemptToken) return;
+    if (token != _attemptToken || !mounted) return;
     _loadingTimer = Timer(const Duration(seconds: 12), () {
       if (mounted && token == _attemptToken && _opening) {
         _handleFailure('Yayın zaman aşımına uğradı.');
@@ -856,7 +885,8 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
         if (mounted) _startCurrent();
       });
     } else {
-      try { _player.stop(); } catch (_) {}
+      _videoController?.dispose();
+      _videoController = null;
       setState(() {
         _kind = _StreamKind.media;
         _opening = false;
@@ -891,7 +921,7 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
     _playingSub?.cancel();
     _attemptToken++;
     try {
-      _player.stop();
+      _videoController?.dispose();
     } catch (_) {}
     setState(() {
       _phoneMode = true;
@@ -920,7 +950,7 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
   Future<void> _toggleMute() async {
     final next = !_muted;
     try {
-      await _player.setVolume(next ? 0 : 100);
+      await _videoController?.setVolume(next ? 0 : 100);
     } catch (_) {}
     if (mounted) setState(() => _muted = next);
   }
@@ -1043,7 +1073,7 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
     _fallbackTimer?.cancel();
     _errorSub?.cancel();
     _playingSub?.cancel();
-    _player.dispose();
+    _videoController?.dispose();
     super.dispose();
   }
 
@@ -1056,7 +1086,7 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
         onError: () => _onMjpegError(token),
       );
     }
-    return Video(controller: _controller);
+    return VideoPlayer(_videoController!);
   }
 
   @override
@@ -1083,7 +1113,7 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
                 Expanded(
                   child: _modeTab(
                     icon: Icons.phone_android,
-                    label: 'Telefon Kamerasını Canlı Aç (Ön/Arka)',
+                    label: 'Telefon Kamerasını Canlı Aç (Gerçek Kamera)',
                     selected: _phoneMode,
                     onTap: _openPhoneCamera,
                   ),
@@ -1092,7 +1122,7 @@ class _LiveCameraPlayerScreenState extends State<LiveCameraPlayerScreen> {
             ),
             const SizedBox(height: 10),
             if (_phoneMode)
-              PhoneCameraView(item: widget.item, onSave: widget.onSave)
+              PhoneCameraLiveView(item: widget.item, onSave: widget.onSave)
             else ...[
               SizedBox(
                 width: double.infinity,
